@@ -117,6 +117,7 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
         run: |
           set -euo pipefail
           # Safe to re-run: a re-run of this workflow must not fail on an existing release.
@@ -140,3 +141,21 @@ jobs:
           # v1.2.3-rc1 (any pre-release suffix) is a pre-release.
           [[ "$GITHUB_REF_NAME" == *-* ]] && flags+=(--prerelease)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${flags[@]}"
+
+          # Mail the notes to the owner. Skipped until the SMTP_PASSWORD repo secret (a Gmail app password) is set;
+          # a mail failure must not fail a release that already shipped.
+          if [ -n "${SMTP_PASSWORD:-}" ]; then
+            app=${GITHUB_REPOSITORY#*/}
+            {
+              echo "From: $app CI <sajitkhadka@gmail.com>"
+              echo "To: sajitkhadka@gmail.com"
+              echo "Subject: [OK] $app $GITHUB_REF_NAME released, rolling out"
+              echo "Content-Type: text/plain; charset=utf-8"
+              echo
+              cat "$RUNNER_TEMP/notes.md"
+            } > "$RUNNER_TEMP/mail.txt"
+            curl --fail --silent --show-error --ssl-reqd --url smtp://smtp.gmail.com:587 \
+              --user "sajitkhadka@gmail.com:$SMTP_PASSWORD" --mail-from sajitkhadka@gmail.com \
+              --mail-rcpt sajitkhadka@gmail.com --upload-file "$RUNNER_TEMP/mail.txt" \
+              || echo "::warning::could not mail the release notes"
+          fi
