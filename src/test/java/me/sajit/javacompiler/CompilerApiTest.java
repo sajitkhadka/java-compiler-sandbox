@@ -214,6 +214,18 @@ class CompilerApiTest {
     }
 
     @Test
+    void acceptsTheSitesOwnOriginsAndRefusesOthers() throws Exception {
+        for (String host : new String[]{"jvmpad.com", "www.jvmpad.com", "java-sandbox.sajitkhadka.com"}) {
+            mvc.perform(post("http://" + host + "/api/check").header("Origin", "https://" + host)
+                            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("code", HELLO))))
+                    .andExpect(status().isOk());
+        }
+        mvc.perform(post("http://jvmpad.com/api/check").header("Origin", "https://example.com")
+                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("code", HELLO))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void rejectsMissingCode() throws Exception {
         compile(Map.of("input", "x")).andExpect(status().isBadRequest());
     }

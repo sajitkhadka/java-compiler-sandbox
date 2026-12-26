@@ -20,7 +20,11 @@ public class WebConfig implements WebMvcConfigurer {
                 .allowedOrigins("http://localhost:3000",
                         "https://sajitkhadka.com",
                         "https://exam.sajitkhadka.com",
-                        "https://java-sandbox.sajitkhadka.com"
+                        "https://java-sandbox.sajitkhadka.com",
+                        // The site's own addresses must be listed too: TLS ends at Cloudflare, so the app sees http and
+                        // takes the page's own https requests for cross-origin ones.
+                        "https://jvmpad.com",
+                        "https://www.jvmpad.com"
                 )
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
