@@ -1,10 +1,12 @@
-# Java Compiler Sandbox - Free Online Java Compiler & REST API
+# JVMPad - Free Online Java Compiler & REST API
 
 Compile and run Java code from your browser or from any language with a single HTTP request.
 Free, no sign-up, no API key. Built with Spring Boot 3 and Java 21.
 
-🌐 **Live app**: [java-sandbox.sajitkhadka.com](https://java-sandbox.sajitkhadka.com)
-📖 **API docs**: [java-sandbox.sajitkhadka.com/docs](https://java-sandbox.sajitkhadka.com/docs)
+🌐 **Live app**: [jvmpad.com](https://jvmpad.com)
+📖 **API docs**: [jvmpad.com/docs](https://jvmpad.com/docs)
+
+![JVMPad running a Java program](docs/screenshot.png)
 
 ## 🚀 Features
 
@@ -23,7 +25,7 @@ Free, no sign-up, no API key. Built with Spring Boot 3 and Java 21.
 
 No authentication or API key is required.
 
-**Base URL**: `https://java-sandbox.sajitkhadka.com`
+**Base URL**: `https://jvmpad.com` (the earlier `java-sandbox.sajitkhadka.com` still answers API calls; its pages redirect)
 **Endpoint**: `POST /api/compile`
 **Content-Type**: `application/json`
 
@@ -93,7 +95,7 @@ Malformed requests use real HTTP codes with the same body shape:
 **curl**
 
 ```bash
-curl -X POST https://java-sandbox.sajitkhadka.com/api/compile \
+curl -X POST https://jvmpad.com/api/compile \
   -H "Content-Type: application/json" \
   -d '{"code": "public class Main { public static void main(String[] args) { System.out.println(\"Hello, World!\"); } }"}'
 ```
@@ -101,7 +103,7 @@ curl -X POST https://java-sandbox.sajitkhadka.com/api/compile \
 **With input**
 
 ```bash
-curl -X POST https://java-sandbox.sajitkhadka.com/api/compile \
+curl -X POST https://jvmpad.com/api/compile \
   -H "Content-Type: application/json" \
   -d '{"code": "import java.util.Scanner; public class Main { public static void main(String[] a) { Scanner s = new Scanner(System.in); System.out.println(s.nextInt() + s.nextInt()); } }", "input": "2 3"}'
 ```
@@ -109,7 +111,7 @@ curl -X POST https://java-sandbox.sajitkhadka.com/api/compile \
 **JavaScript**
 
 ```js
-const res = await fetch("https://java-sandbox.sajitkhadka.com/api/compile", {
+const res = await fetch("https://jvmpad.com/api/compile", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code: "public class Main { public static void main(String[] a){ System.out.println(1+1); } }" }),
@@ -123,7 +125,7 @@ console.log(await res.json());
 import requests
 
 r = requests.post(
-    "https://java-sandbox.sajitkhadka.com/api/compile",
+    "https://jvmpad.com/api/compile",
     json={"code": "public class Main { public static void main(String[] a){ System.out.println(1+1); } }"},
 )
 print(r.json())
@@ -153,7 +155,7 @@ Tokens refill continuously, so wait that long and retry. For batch workloads, sp
 (about one per second sustained) or run your own copy using the instructions below.
 The service is provided as-is with no uptime guarantee; don't rely on it for production traffic.
 
-> Note: CORS is restricted to `sajitkhadka.com` origins and `localhost:3000`. Calls from other websites' browser
+> Note: CORS is restricted to `jvmpad.com`, `sajitkhadka.com` origins and `localhost:3000`. Calls from other websites' browser
 > code will be blocked; call the API from a server, script or CLI instead.
 
 ## 🛠️ Building and Running Locally
@@ -187,4 +189,4 @@ Contributions, issues and feature requests are welcome - open a pull request or 
 
 ## 📄 License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Java is a trademark of Oracle; JVMPad is not affiliated with Oracle.

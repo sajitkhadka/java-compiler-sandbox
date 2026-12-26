@@ -4,19 +4,19 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/x-icon" href="/images/favicon.ico">
-    <title>Free Java Compiler API - Documentation, Examples &amp; Rate Limits</title>
-    <link rel="canonical" href="https://java-sandbox.sajitkhadka.com/docs">
+    <title>JVMPad API - Free Java Compiler REST API: Docs, Examples &amp; Rate Limits</title>
+    <link rel="canonical" href="https://jvmpad.com/docs">
 
     <!-- SEO Meta Tags -->
     <meta name="description" content="Free online Java compiler REST API. Compile and run Java code with one POST request - curl, JavaScript and Python examples, response format and rate limits (30 requests per 30 seconds).">
     <meta name="keywords" content="Java compiler API, free code execution API, run Java code API, online compiler REST API, Java code runner, rate limit">
     <meta name="author" content="Sajit Khadka">
     <meta name="robots" content="index, follow">
-    <meta property="og:title" content="Free Java Compiler API - Documentation &amp; Rate Limits">
+    <meta property="og:title" content="JVMPad: Free Java Compiler API - Documentation &amp; Rate Limits">
     <meta property="og:description" content="Compile and run Java code with a single POST request. Free, no API key.">
     <meta property="og:type" content="article">
-    <meta property="og:url" content="https://java-sandbox.sajitkhadka.com/docs">
-    <meta property="og:image" content="https://java-sandbox.sajitkhadka.com/images/java-compiler-banner.png">
+    <meta property="og:url" content="https://jvmpad.com/docs">
+    <meta property="og:image" content="https://jvmpad.com/images/jvmpad-banner.png">
     <meta name="twitter:card" content="summary_large_image">
 
     <style>
@@ -66,13 +66,15 @@
     <script defer src="https://stats.sajitkhadka.com/s.js" data-website-id="efa2e029-da04-4c0c-928f-70f7ebd0c790"></script>
 </head>
 <body>
-<h1 style="font-size: 25px; ">Free Java Compiler API Documentation</h1>
+<h1 style="font-size: 25px; ">JVMPad: Free Java Compiler API</h1>
 <div class="content">
     <h2>How to Use the API</h2>
     <p>The API allows you to compile and execute Java code with optional arguments. Below is an example of how to interact with it.</p>
 
     <h3>Endpoint</h3>
     <pre>POST /api/compile</pre>
+
+    <p>Base URL: <code>https://jvmpad.com</code>. The earlier address, <code>java-sandbox.sajitkhadka.com</code>, still answers API calls.</p>
 
     <h3>Request Body</h3>
     <pre>{
@@ -121,7 +123,7 @@
     <h3>Example</h3>
     <p>Use the following request with curl:</p>
     <pre>
-curl -X POST https://java-sandbox.sajitkhadka.com/api/compile \
+curl -X POST https://jvmpad.com/api/compile \
 -H "Content-Type: application/json" \
 -d '{
     "code": "public class Main { public static void main(String[] args) { System.out.println(\"Hello, World!\"); } }",
@@ -139,7 +141,7 @@ curl -X POST https://java-sandbox.sajitkhadka.com/api/compile \
 
     <h3>Examples</h3>
     <h4>JavaScript</h4>
-    <pre>const res = await fetch("https://java-sandbox.sajitkhadka.com/api/compile", {
+    <pre>const res = await fetch("https://jvmpad.com/api/compile", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ code: "public class Main { public static void main(String[] a){ System.out.println(1+1); } }" })
@@ -147,13 +149,14 @@ curl -X POST https://java-sandbox.sajitkhadka.com/api/compile \
 console.log(await res.json());</pre>
     <h4>Python</h4>
     <pre>import requests
-r = requests.post("https://java-sandbox.sajitkhadka.com/api/compile",
+r = requests.post("https://jvmpad.com/api/compile",
                   json={"code": "public class Main { public static void main(String[] a){ System.out.println(1+1); } }"})
 print(r.json())</pre>
 </div>
 <div class="nav-links">
-    <a href="/">Online Java Compiler</a>
+    <a href="/">JVMPad editor</a>
     <a href="https://github.com/sajitkhadka/java-compiler-sandbox" rel="noopener">GitHub</a>
+    <p>Java is a trademark of Oracle. JVMPad is not affiliated with Oracle.</p>
 </div>
 </body>
 </html>

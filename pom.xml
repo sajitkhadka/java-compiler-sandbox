@@ -11,9 +11,9 @@
 	<groupId>me.sajit</groupId>
 	<artifactId>online-java-compiler</artifactId>
 	<version>1.1.0</version>
-	<name>Java Compiler Sandbox API</name>
+	<name>JVMPad</name>
 	<description>Free online Java compiler and REST API built with Spring Boot</description>
-	<url>https://java-sandbox.sajitkhadka.com</url>
+	<url>https://jvmpad.com</url>
 	<licenses>
 		<license>
 			<name>MIT License</name>

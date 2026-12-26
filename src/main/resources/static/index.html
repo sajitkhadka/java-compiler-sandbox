@@ -4,37 +4,41 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" type="image/x-icon" href="/images/favicon.ico">
-    <title>Online Java Compiler - Run Java Code in Your Browser | Free Java Sandbox &amp; API</title>
-    <link rel="canonical" href="https://java-sandbox.sajitkhadka.com/">
+    <title>JVMPad - Online Java Compiler: Run Java 21 Code in Your Browser</title>
+    <link rel="canonical" href="https://jvmpad.com/">
 
     <!-- SEO Meta Tags -->
-    <meta name="description" content="Free online Java compiler. Write, compile and run Java 21 code in your browser with stdin input and line-accurate compiler errors. Also available as a free REST API.">
-    <meta name="keywords" content="online Java compiler, run Java online, Java sandbox, Java compiler API, free Java code runner, compile Java code, Java 21">
+    <meta name="description" content="Free online Java compiler. Write and run Java 21 in your browser with errors as you type, code completion and share links. Free REST API, no sign-up.">
+    <meta name="keywords" content="JVMPad, online Java compiler, run Java online, Java sandbox, Java compiler API, free Java code runner, compile Java code, Java 21">
     <meta name="author" content="Sajit Khadka">
     <meta name="robots" content="index, follow, max-image-preview:large">
     <meta name="theme-color" content="#44bbbb">
 
     <!-- Open Graph Meta Tags -->
-    <meta property="og:title" content="Online Java Compiler - Run Java Code in Your Browser">
-    <meta property="og:description" content="Free online Java compiler. Write, compile and run Java 21 code in your browser with stdin input and line-accurate compiler errors. Also available as a free REST API.">
+    <meta property="og:title" content="JVMPad - Online Java Compiler">
+    <meta property="og:description" content="Free online Java compiler. Write and run Java 21 in your browser with errors as you type, code completion and share links. Free REST API, no sign-up.">
     <meta property="og:type" content="website">
-    <meta property="og:url" content="https://java-sandbox.sajitkhadka.com/">
-    <meta property="og:site_name" content="Java Compiler Sandbox">
+    <meta property="og:url" content="https://jvmpad.com/">
+    <meta property="og:site_name" content="JVMPad">
     <meta property="og:locale" content="en_US">
-    <meta property="og:image" content="https://java-sandbox.sajitkhadka.com/images/java-compiler-banner.png">
+    <meta property="og:image" content="https://jvmpad.com/images/jvmpad-banner.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="JVMPad, an online Java compiler, running a Java program">
 
     <!-- Twitter Card Meta Tags -->
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="Online Java Compiler - Run Java Code in Your Browser">
-    <meta name="twitter:description" content="Free online Java compiler. Write, compile and run Java 21 code in your browser with stdin input and line-accurate compiler errors. Also available as a free REST API.">
-    <meta name="twitter:image" content="https://java-sandbox.sajitkhadka.com/images/java-compiler-banner.png">
+    <meta name="twitter:title" content="JVMPad - Online Java Compiler">
+    <meta name="twitter:description" content="Free online Java compiler. Write and run Java 21 in your browser with errors as you type, code completion and share links. Free REST API, no sign-up.">
+    <meta name="twitter:image" content="https://jvmpad.com/images/jvmpad-banner.png">
 
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "WebApplication",
-      "name": "Java Compiler Sandbox",
-      "url": "https://java-sandbox.sajitkhadka.com/",
+      "name": "JVMPad",
+      "alternateName": ["JVMPad Online Java Compiler", "Java Compiler Sandbox"],
+      "url": "https://jvmpad.com/",
       "description": "Free online Java compiler and REST API. Compile and run Java 21 code in the browser.",
       "applicationCategory": "DeveloperApplication",
       "operatingSystem": "Any",
@@ -44,13 +48,13 @@
     }
     </script>
 
-    <link rel="stylesheet" href="/app.css">
+    <link rel="stylesheet" href="/app.css?v=dev">
     <script defer src="https://stats.sajitkhadka.com/s.js" data-website-id="efa2e029-da04-4c0c-928f-70f7ebd0c790"></script>
 </head>
 
 <body>
 <header>
-    <h1>Online Java Compiler</h1>
+    <h1>JVMPad <small>Online Java Compiler</small></h1>
     <button id="run" type="button" title="Ctrl+Enter">Run</button>
     <select id="examples" aria-label="Load an example">
         <option selected disabled>Examples</option>
@@ -88,11 +92,12 @@
     <span class="spacer"></span>
     <span>Write, compile and run Java 21 free, no sign-up. Need it in your own app? Use the <a href="/docs">free Java compiler API</a>.</span>
     <a href="https://github.com/sajitkhadka/java-compiler-sandbox" rel="noopener">GitHub</a>
+    <span>Java is a trademark of Oracle. JVMPad is not affiliated with Oracle.</span>
 </footer>
 <div id="toast" role="status" hidden></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs/loader.min.js"></script>
-<script src="/examples.js"></script>
-<script src="/app.js"></script>
+<script src="/examples.js?v=dev"></script>
+<script src="/app.js?v=dev"></script>
 </body>
 </html>

@@ -6,6 +6,10 @@ COPY .mvn .mvn
 COPY mvnw pom.xml ./
 RUN chmod +x mvnw && ./mvnw -B -q dependency:go-offline
 COPY src src
+# Cloudflare caches .js/.css for hours whatever headers the app sends, so each build gets new asset addresses:
+# "?v=dev" in the page becomes a hash of the files.
+RUN cd src/main/resources/static && v=$(cat app.js app.css examples.js | sha256sum | cut -c1-12) \
+    && sed -i "s/?v=dev/?v=$v/g" index.html && ! grep -q '?v=dev' index.html
 RUN ./mvnw -B -q -DskipTests package && cp target/online-java-compiler-*.jar /app.jar
 
 # The runtime needs a full JDK, not a JRE: CompilerService compiles submitted code with

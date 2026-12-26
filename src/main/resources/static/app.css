@@ -27,6 +27,7 @@ header, footer {
 header { border-bottom: 1px solid var(--line); }
 footer { border-top: 1px solid var(--line); padding: 4px 12px; gap: 4px 14px; color: var(--muted); font-size: 12px; }
 h1 { font-size: 16px; margin: 0 8px 0 0; }
+h1 small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 4px; }
 .spacer { flex: 1; }
 button, select {
     font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
