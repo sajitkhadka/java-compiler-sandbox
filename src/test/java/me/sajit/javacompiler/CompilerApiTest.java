@@ -101,6 +101,26 @@ class CompilerApiTest {
     }
 
     @Test
+    void runsTheClassWithMainWhateverComesFirst() throws Exception {
+        String main = "class Solution { public static void main(String[] a) { System.out.println(new ListNode(7).val); } }\n";
+        String node = "class ListNode { int val; ListNode(int v) { val = v; } static void main() {} }\n";
+        String rec = "record Pair(int a, int b) {}\n";
+        for (String code : new String[]{node + rec + main, main + node, "public " + node + main}) {
+            compile(Map.of("code", code))
+                    .andExpect(jsonPath("$.status").value("success"))
+                    .andExpect(jsonPath("$.message").value("7"));
+        }
+    }
+
+    @Test
+    void firstClassWinsWhenSeveralHaveMain() throws Exception {
+        String code = "class A { public static void main(String[] a) { System.out.println(\"A\"); } }\n"
+                + "class B { public static void main(String[] a) { System.out.println(\"B\"); } }";
+        compile(Map.of("code", code)).andExpect(jsonPath("$.message").value("A"));
+        compile(Map.of("code", code.replace("class B", "public class B"))).andExpect(jsonPath("$.message").value("B"));
+    }
+
+    @Test
     void childProcessDoesNotInheritServerEnvironment() throws Exception {
         String code = "public class Main { public static void main(String[] a) {"
                 + " System.out.println(System.getenv().keySet().stream().noneMatch(k -> k.equalsIgnoreCase(\"JAVA_HOME\")"

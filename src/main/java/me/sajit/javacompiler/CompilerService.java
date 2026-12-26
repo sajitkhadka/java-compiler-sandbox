@@ -5,8 +5,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.util.JavacTask;
 
+import javax.lang.model.element.Modifier;
 import javax.tools.*;
 import java.io.*;
 import java.net.URI;
@@ -53,6 +58,32 @@ public class CompilerService {
         }
         matcher = ANY_CLASS.matcher(code);
         return matcher.find() ? matcher.group(1) : null;
+    }
+
+    /**
+     * The class to start: {@code fileClass} when it has a static main, else the first top-level type that does, so a
+     * helper such as ListNode can come before the class with main. Falls back to {@code fileClass}, whose missing main
+     * the JVM then reports.
+     */
+    private static String findMainClass(JavaCompiler compiler, StandardJavaFileManager fileManager, Path sourceFile,
+                                        String fileClass) throws IOException {
+        JavacTask task = (JavacTask) compiler.getTask(null, fileManager, new DiagnosticCollector<>(), null, null,
+                fileManager.getJavaFileObjects(sourceFile.toFile()));
+        List<String> withMain = new ArrayList<>();
+        for (CompilationUnitTree unit : task.parse()) {
+            for (Tree type : unit.getTypeDecls()) {
+                if (type instanceof ClassTree declared && declared.getMembers().stream().anyMatch(CompilerService::isMain)) {
+                    withMain.add(declared.getSimpleName().toString());
+                }
+            }
+        }
+        return withMain.isEmpty() || withMain.contains(fileClass) ? fileClass : withMain.getFirst();
+    }
+
+    private static boolean isMain(Tree member) {
+        return member instanceof MethodTree method && method.getName().contentEquals("main")
+                && method.getParameters().size() == 1
+                && method.getModifiers().getFlags().contains(Modifier.STATIC);
     }
 
     private Map<String, Object> validateInputArguments(String javaCode, String inputStr) {
@@ -333,10 +364,14 @@ public class CompilerService {
             }
             DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
             boolean compilationSuccess;
+            String mainClass = className;
             try (StandardJavaFileManager fileManager = compiler.getStandardFileManager(diagnostics, null, null)) {
                 Iterable<? extends JavaFileObject> compilationUnits = fileManager.getJavaFileObjects(sourceFile.toFile());
                 compilationSuccess = compiler.getTask(null, fileManager, diagnostics,
                         List.of("-d", requestTempDir.toString()), null, compilationUnits).call();
+                if (compilationSuccess) {
+                    mainClass = findMainClass(compiler, fileManager, sourceFile, className);
+                }
             }
 
             if (!compilationSuccess) {
@@ -364,7 +399,7 @@ public class CompilerService {
                     return formatMessage("error", problem.toString());
                 }
             }
-            return execute(requestTempDir, className, stdin);
+            return execute(requestTempDir, mainClass, stdin);
         } catch (Exception e) {
             return formatMessage("error", e.getMessage());
         } finally {
