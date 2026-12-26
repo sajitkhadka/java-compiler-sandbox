@@ -77,20 +77,46 @@
     <h3>Request Body</h3>
     <pre>{
     "code": "String",
-    "input": "String (optional)"
+    "input": "String (optional, whitespace-separated values)",
+    "stdin": "String (optional, raw standard input; overrides input)"
 }</pre>
 
     <h3>Response</h3>
     <pre>{
     "status": "success" | "error",
-    "message": "String (output or error details)",
+    "message": "String (output, on success)",
     "errors": [
         {
             "line": Number,
+            "column": Number (compile errors only),
+            "message": "String"
+        }
+    ],
+    "phase": "compile" | "run" (absent when the request was rejected before compiling),
+
+    // Present once the program has started:
+    "stdout": "String",
+    "stderr": "String",
+    "exitCode": Number (null after a timeout),
+    "timedOut": Boolean,
+    "durationMs": Number
+}</pre>
+
+    <h3>Checking without running</h3>
+    <pre>POST /api/check   {"code": "String"}
+
+{
+    "problems": [
+        {
+            "severity": "error" | "warning",
+            "line": Number,
+            "column": Number,
+            "endColumn": Number (absent when there is no single-line range),
             "message": "String"
         }
     ]
 }</pre>
+    <p>Compiles only. It has its own limit of 60 requests per 30 seconds per client IP.</p>
 
     <h3>Example</h3>
     <p>Use the following request with curl:</p>
@@ -109,7 +135,7 @@ curl -X POST https://java-sandbox.sajitkhadka.com/api/compile \
     <h3>Rate Limits</h3>
     <p>Each client IP may send <strong>30 requests per 30 seconds</strong>. Beyond that the API replies
        with <code>HTTP 429 Too Many Requests</code> and <code>{"error": "Too many requests. Please try again later."}</code>.
-       Wait a few seconds and retry. Responses include <code>X-RateLimit-Remaining</code> and, on 429, <code>Retry-After</code>. Other limits: 5 second execution timeout, 64 KB of code, 64 KB of returned output, at most 100 whitespace-separated input values, and 4 programs running at once server-wide (HTTP 503 when busy). Missing code or no class gives HTTP 400; oversized code gives 413.</p>
+       Wait a few seconds and retry. Responses include <code>X-RateLimit-Remaining</code> and, on 429, <code>Retry-After</code>. Other limits: 5 second execution timeout, 64 KB of code, 64 KB of <code>stdin</code>, 64 KB of returned output, at most 100 whitespace-separated input values, and 4 programs running at once server-wide (HTTP 503 when busy). Missing code or no class gives HTTP 400; oversized code or stdin gives 413.</p>
 
     <h3>Examples</h3>
     <h4>JavaScript</h4>

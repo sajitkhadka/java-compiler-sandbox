@@ -111,6 +111,109 @@ class CompilerApiTest {
     }
 
     @Test
+    void rawStdinKeepsLinesIntactAndSkipsInputCounting() throws Exception {
+        String code = "import java.util.Scanner; public class Main { public static void main(String[] a) {"
+                + " Scanner s = new Scanner(System.in); while (s.hasNextLine()) System.out.println(\"[\" + s.nextLine() + \"]\");"
+                + " if (a.length > 0) s.nextInt(); } }";
+        compile(Map.of("code", code, "stdin", "hello big world\n\n  caf\u00e9"))
+                .andExpect(jsonPath("$.status").value("success"))
+                .andExpect(jsonPath("$.stdout").value(org.hamcrest.Matchers.matchesRegex(
+                        "\\[hello big world]\\R\\[]\\R\\[  caf.+]\\R")));
+        compile(Map.of("code", code, "stdin", ""))
+                .andExpect(jsonPath("$.status").value("success"));
+    }
+
+    @Test
+    void separatesStreamsAndReportsExitCode() throws Exception {
+        String code = "public class Main { public static void main(String[] a) {"
+                + " System.out.print(\"out \\u2713\"); System.err.print(\"err\"); System.exit(3); } }";
+        compile(Map.of("code", code))
+                .andExpect(jsonPath("$.status").value("error"))
+                .andExpect(jsonPath("$.phase").value("run"))
+                .andExpect(jsonPath("$.stdout").value("out \u2713"))
+                .andExpect(jsonPath("$.stderr").value("err"))
+                .andExpect(jsonPath("$.exitCode").value(3))
+                .andExpect(jsonPath("$.durationMs").isNumber());
+    }
+
+    @Test
+    void timeoutKeepsOutputPrintedBeforeTheDeadline() throws Exception {
+        String code = "public class Main { public static void main(String[] a) { System.out.println(\"started\"); while (true) {} } }";
+        compile(Map.of("code", code))
+                .andExpect(jsonPath("$.timedOut").value(true))
+                .andExpect(jsonPath("$.errors[0].message").value("Execution timed out"))
+                .andExpect(jsonPath("$.stdout").value(org.hamcrest.Matchers.startsWith("started")));
+    }
+
+    /** Printing up to the deadline races the kill against the output readers (it used to surface as "Stream closed" on Linux). */
+    @Test
+    void timeoutWhilePrintingIsStillReportedAsTimeout() throws Exception {
+        String code = "public class Main { public static void main(String[] a) { String s = \"x\".repeat(8000); while (true) System.out.println(s); } }";
+        compile(Map.of("code", code))
+                .andExpect(jsonPath("$.errors[0].message").value("Execution timed out"))
+                .andExpect(jsonPath("$.timedOut").value(true))
+                .andExpect(jsonPath("$.stdout").value(org.hamcrest.Matchers.containsString("output truncated")));
+    }
+
+    /** The orphan is no longer a descendant of the killed program and keeps its stdout pipe open. */
+    @Test
+    void timeoutWithOrphanedGrandchildKeepsOutput() throws Exception {
+        String code = """
+                public class Main {
+                    static void spawn(String mode) throws Exception {
+                        new ProcessBuilder("java", "-cp", System.getProperty("java.class.path"), "Main", mode).inheritIO().start();
+                    }
+                    public static void main(String[] a) throws Exception {
+                        if (a.length == 0) { System.out.println("started"); spawn("middle"); while (true) Thread.sleep(100); }
+                        if (a[0].equals("middle")) spawn("orphan"); else Thread.sleep(9000);
+                    }
+                }
+                """;
+        compile(Map.of("code", code))
+                .andExpect(jsonPath("$.errors[0].message").value("Execution timed out"))
+                .andExpect(jsonPath("$.stdout").value(org.hamcrest.Matchers.startsWith("started")));
+    }
+
+    @Test
+    void compileErrorColumnCountsTabsAsOne() throws Exception {
+        String code = "public class Main {\n\tpublic static void main(String[] a) {\n\t\tfoo();\n\t}\n}";
+        compile(Map.of("code", code))
+                .andExpect(jsonPath("$.phase").value("compile"))
+                .andExpect(jsonPath("$.errors[0].line").value(3))
+                .andExpect(jsonPath("$.errors[0].column").value(3));
+    }
+
+    @Test
+    void rejectsOversizedStdin() throws Exception {
+        compile(Map.of("code", HELLO, "stdin", "x".repeat(CompilerService.MAX_STDIN_CHARS + 1)))
+                .andExpect(status().isPayloadTooLarge());
+    }
+
+    private ResultActions check(String code) throws Exception {
+        return mvc.perform(post("/api/check").header("CF-Connecting-IP", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("code", code))));
+    }
+
+    @Test
+    void checkReportsErrorRangeWithoutRunning() throws Exception {
+        check("public class Main {\n    int x = \"text\";\n}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.problems.length()").value(1))
+                .andExpect(jsonPath("$.problems[0].severity").value("error"))
+                .andExpect(jsonPath("$.problems[0].line").value(2))
+                .andExpect(jsonPath("$.problems[0].column").value(13))
+                .andExpect(jsonPath("$.problems[0].endColumn").value(19));
+    }
+
+    @Test
+    void checkReportsWarningsAndAcceptsCleanCode() throws Exception {
+        check("import java.util.*; class Main { List items = null; }")
+                .andExpect(jsonPath("$.problems[0].severity").value("warning"));
+        check(HELLO).andExpect(status().isOk()).andExpect(jsonPath("$.problems").isEmpty());
+        check(" ").andExpect(status().isBadRequest());
+    }
+
+    @Test
     void rejectsMissingCode() throws Exception {
         compile(Map.of("input", "x")).andExpect(status().isBadRequest());
     }

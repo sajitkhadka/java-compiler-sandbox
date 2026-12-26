@@ -8,9 +8,13 @@ Free, no sign-up, no API key. Built with Spring Boot 3 and Java 21.
 
 ## 🚀 Features
 
--   Online Java editor with syntax highlighting (CodeMirror)
+-   Full-page Java editor built on Monaco, the editor inside VS Code: bracket matching and auto-closing, multi-cursor, find, folding, the F1 command palette, optional Vim keys
+-   Errors and warnings from `javac` while you type (squiggles, hover, F8), with a quick fix for missing imports; stack traces link back to the code
+-   Completion for keywords, common JDK classes (adds the import) and snippets (`psvm`, `sout`, `fori`)
+-   Share links that carry the program in the URL itself, so nothing is stored on the server
+-   Runnable examples, open/download `.java` files, and drafts kept in the browser
 -   Free REST API: `POST /api/compile` compiles and runs a snippet
--   Standard-input support (whitespace-separated values fed to `Scanner(System.in)`)
+-   Standard-input support, line by line (`stdin`) or as whitespace-separated values (`input`)
 -   Line-accurate compiler errors
 -   Per-IP rate limiting with Bucket4j
 -   Container-ready with Jib
@@ -29,6 +33,7 @@ No authentication or API key is required.
 | ------- | ------ | -------- | --------------------------------------------------------------------------- |
 | `code`  | string | yes      | Full Java source containing a class with `public static void main`.        |
 | `input` | string | no       | Whitespace-separated values sent to stdin, one per line (max 100 values).  |
+| `stdin` | string | no       | Raw standard input, passed through unchanged (max 64 KB). Use it for `nextLine()` or loops. Overrides `input`. |
 
 ### Response
 
@@ -37,16 +42,26 @@ Successful run:
 ```json
 {
     "status": "success",
-    "message": "Hello, World!"
+    "message": "Hello, World!",
+    "phase": "run",
+    "stdout": "Hello, World!\n",
+    "stderr": "",
+    "exitCode": 0,
+    "timedOut": false,
+    "durationMs": 84
 }
 ```
 
-Compilation or runtime failure:
+`message` is stdout followed by stderr, trimmed. The fields from `phase` down are present whenever the program was started,
+including runs that fail or time out (`exitCode` is `null` after a timeout, and `stdout` holds what was printed before it).
+
+Compilation failure (a runtime failure has the same `errors` list, with `line` 0, plus the run fields above):
 
 ```json
 {
     "status": "error",
-    "errors": [{ "line": 3, "message": "';' expected" }]
+    "phase": "compile",
+    "errors": [{ "line": 3, "column": 14, "message": "';' expected" }]
 }
 ```
 
@@ -56,9 +71,22 @@ Malformed requests use real HTTP codes with the same body shape:
 | HTTP | When                                                          |
 | ---- | ------------------------------------------------------------- |
 | 400  | `code` is missing/blank, or contains no class declaration     |
-| 413  | `code` is longer than 64 KB (65,536 characters)               |
+| 413  | `code` or `stdin` is longer than 64 KB (65,536 characters)    |
 | 429  | rate limit exceeded (see below)                               |
 | 503  | the server is already running its maximum parallel programs; retry after the `Retry-After` seconds |
+
+### Checking without running
+
+`POST /api/check` with `{"code": "..."}` compiles only and returns every error and warning. It has its own limit of
+60 requests per 30 seconds per IP. The editor uses it for the squiggles.
+
+```json
+{
+    "problems": [{ "severity": "error", "line": 2, "column": 13, "endColumn": 19, "message": "incompatible types: ..." }]
+}
+```
+
+`endColumn` is absent when the problem has no single-line range.
 
 ### Examples
 
