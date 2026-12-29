@@ -1,37 +1,46 @@
 package me.sajit.javacompiler;
 
+import jakarta.annotation.PreDestroy;
+import me.sajit.javacompiler.worker.CompileWorker;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
-import com.sun.source.tree.ClassTree;
-import com.sun.source.tree.CompilationUnitTree;
-import com.sun.source.tree.MethodTree;
-import com.sun.source.tree.Tree;
-import com.sun.source.util.JavacTask;
-
-import javax.lang.model.element.Modifier;
-import javax.tools.*;
 import java.io.*;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
+/**
+ * Compiles and runs code on this machine. With {@code sandbox.isolated} (the runner pod) every program gets a Linux user
+ * and a work directory of its own; without it (local development) programs run as the server's user, so never expose that.
+ */
 @Service
-public class CompilerService {
+@Profile("!web")
+public class CompilerService implements CodeRunner {
     static final int MAX_CODE_CHARS = 64 * 1024;
     static final int MAX_OUTPUT_CHARS = 64 * 1024;
     static final int MAX_STDIN_CHARS = 64 * 1024;
     private static final int MAX_INPUT_COUNT = 100;
     private static final int MAX_CONCURRENT_RUNS = 4;
-    private static final int MAX_CONCURRENT_CHECKS = 2;
+    private static final int COMPILE_WORKERS = 2;
+    private static final int MAX_CONCURRENT_CHECKS = COMPILE_WORKERS - 1; // Typing never takes the last compiler.
+    private static final int CHECK_WAIT = 1; //sec
+    private static final int FIRST_RUN_UID = 20001;
+    private static final int FIRST_WORKER_UID = 20101;
+    private static final long MAX_RUN_MEMORY = 320L << 20; // All processes of one run together.
+    private static final int MEMORY_POLL_MILLIS = 100;
     private static final int TIMEOUT = 5; //sec
     private static final int READER_JOIN_TIMEOUT = 2; //sec
     private static final int KILLED_READER_JOIN_MILLIS = 500;
@@ -40,9 +49,66 @@ public class CompilerService {
 
     // One cheap virtual thread per stdin writer / output reader; the semaphore bounds how many exist.
     private static final ExecutorService EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
-    private final Semaphore runSlots = new Semaphore(MAX_CONCURRENT_RUNS);
+    private final BlockingQueue<Slot> slots = new LinkedBlockingQueue<>();
     // Separate from the run slots, so people typing never keep others from running.
     private final Semaphore checkSlots = new Semaphore(MAX_CONCURRENT_CHECKS);
+    private final CompilePool compilers;
+
+    /** Where one program at a time runs. {@code user} and {@code workDir} are null when not isolated. */
+    private record Slot(SandboxUser user, Path workDir) {}
+
+    public CompilerService(@Value("${sandbox.isolated:false}") boolean isolated,
+                           @Value("${sandbox.work-root:/work}") Path workRoot) throws IOException {
+        if (isolated) {
+            // Programs may pass through the temp directory to their own classes, but not list it.
+            Path tmp = Path.of(System.getProperty("java.io.tmpdir"));
+            Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rwx--x--x"));
+            // The volume outlives the container; without this, crashes would fill it up.
+            try (DirectoryStream<Path> old = Files.newDirectoryStream(tmp, "{java-compiler-request-,compile-worker-}*")) {
+                old.forEach(CompilerService::deleteDirectory);
+            }
+            // Kubernetes makes this one writable for everybody.
+            Path terminationLog = Path.of("/dev/termination-log");
+            if (Files.exists(terminationLog)) {
+                Files.setPosixFilePermissions(terminationLog, PosixFilePermissions.fromString("rw-------"));
+            }
+        }
+        for (int i = 0; i < MAX_CONCURRENT_RUNS; i++) {
+            Slot slot = new Slot(null, null);
+            if (isolated) {
+                slot = new Slot(new SandboxUser(FIRST_RUN_UID + i), workRoot.resolve(String.valueOf(i + 1)));
+                slot.user.claim(slot.workDir);
+            }
+            release(slot);
+        }
+        compilers = new CompilePool(EXECUTOR, IntStream.range(0, COMPILE_WORKERS)
+                .mapToObj(i -> isolated ? new SandboxUser(FIRST_WORKER_UID + i) : null).toList());
+    }
+
+    /** Cleans the slot in the background and only then offers it to the next program. */
+    private void release(Slot slot) {
+        if (slot.user == null) {
+            slots.add(slot);
+            return;
+        }
+        EXECUTOR.execute(() -> {
+            try {
+                slot.user.reset(slot.workDir);
+                slots.add(slot);
+            } catch (Throwable e) {
+                SandboxUser.stopServer("could not clean " + slot.workDir + ": " + e);
+            }
+        });
+    }
+
+    @PreDestroy
+    void close() {
+        compilers.close();
+    }
+
+    static void keepSafeEnvironment(ProcessBuilder builder) {
+        builder.environment().keySet().removeIf(name -> !SAFE_ENV.contains(name.toUpperCase(Locale.ROOT)));
+    }
 
     private static final Pattern COMMENTS = Pattern.compile("//[^\\n]*|/\\*.*?\\*/", Pattern.DOTALL);
     private static final Pattern PUBLIC_CLASS =
@@ -58,32 +124,6 @@ public class CompilerService {
         }
         matcher = ANY_CLASS.matcher(code);
         return matcher.find() ? matcher.group(1) : null;
-    }
-
-    /**
-     * The class to start: {@code fileClass} when it has a static main, else the first top-level type that does, so a
-     * helper such as ListNode can come before the class with main. Falls back to {@code fileClass}, whose missing main
-     * the JVM then reports.
-     */
-    private static String findMainClass(JavaCompiler compiler, StandardJavaFileManager fileManager, Path sourceFile,
-                                        String fileClass) throws IOException {
-        JavacTask task = (JavacTask) compiler.getTask(null, fileManager, new DiagnosticCollector<>(), null, null,
-                fileManager.getJavaFileObjects(sourceFile.toFile()));
-        List<String> withMain = new ArrayList<>();
-        for (CompilationUnitTree unit : task.parse()) {
-            for (Tree type : unit.getTypeDecls()) {
-                if (type instanceof ClassTree declared && declared.getMembers().stream().anyMatch(CompilerService::isMain)) {
-                    withMain.add(declared.getSimpleName().toString());
-                }
-            }
-        }
-        return withMain.isEmpty() || withMain.contains(fileClass) ? fileClass : withMain.getFirst();
-    }
-
-    private static boolean isMain(Tree member) {
-        return member instanceof MethodTree method && method.getName().contentEquals("main")
-                && method.getParameters().size() == 1
-                && method.getModifiers().getFlags().contains(Modifier.STATIC);
     }
 
     private Map<String, Object> validateInputArguments(String javaCode, String inputStr) {
@@ -163,7 +203,7 @@ public class CompilerService {
         return -1;
     }
 
-    private ResponseEntity<Map<String, Object>> formatMessage(HttpStatus httpStatus, String status, String message) {
+    private static ResponseEntity<Map<String, Object>> formatMessage(HttpStatus httpStatus, String status, String message) {
         List<Map<String, Object>> errorDetails = new ArrayList<>();
         Map<String, Object> errorInfo = new HashMap<>();
         errorInfo.put("line", 0);
@@ -175,7 +215,7 @@ public class CompilerService {
         ));
     }
 
-    private ResponseEntity<Map<String, Object>> formatMessage(String status, String message) {
+    private static ResponseEntity<Map<String, Object>> formatMessage(String status, String message) {
         return formatMessage(HttpStatus.OK, status, message);
     }
 
@@ -245,15 +285,19 @@ public class CompilerService {
         return ResponseEntity.status(base.getStatusCode()).body(body);
     }
 
-    private ResponseEntity<Map<String, Object>> execute(Path executionDir, String className, String stdin) {
+    private ResponseEntity<Map<String, Object>> execute(Slot slot, Path classDir, String className, String stdin) {
         Process process = null;
         try {
-            ProcessBuilder processBuilder = new ProcessBuilder("java", "-Xmx128m", "-Xss512k", "-XX:+ExitOnOutOfMemoryError",
-                    "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
-                    "-cp", executionDir.toString(), className);
+            Path workDir = slot.workDir != null ? slot.workDir : Files.createDirectory(classDir.resolve("work"));
+            List<String> command = List.of("java", "-Xmx128m", "-Xss512k", "-XX:+UseSerialGC", "-XX:+ExitOnOutOfMemoryError", "-XX:-UsePerfData",
+                    "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Djava.io.tmpdir=" + workDir,
+                    "-cp", classDir.toString(), className);
+            ProcessBuilder processBuilder = new ProcessBuilder(slot.user != null ? slot.user.wrap(workDir, command) : command);
+            if (slot.user == null) {
+                processBuilder.directory(workDir.toFile());
+            }
             // The submitted program must not see the server's environment (tokens, credentials, config).
-            Map<String, String> env = processBuilder.environment();
-            env.keySet().removeIf(name -> !SAFE_ENV.contains(name.toUpperCase(Locale.ROOT)));
+            keepSafeEnvironment(processBuilder);
             long startedAt = System.nanoTime();
             process = processBuilder.start();
             final Process proc = process;
@@ -271,12 +315,24 @@ public class CompilerService {
                 }
             });
 
-            boolean timedOut = !process.waitFor(TIMEOUT, TimeUnit.SECONDS);
+            boolean outOfMemory = false;
+            boolean ended;
+            do {
+                ended = process.waitFor(MEMORY_POLL_MILLIS, TimeUnit.MILLISECONDS);
+                outOfMemory = !ended && slot.user != null && (slot.user.memoryBytes() > MAX_RUN_MEMORY || SandboxUser.containerNearlyFull());
+            } while (!ended && !outOfMemory && System.nanoTime() - startedAt < TimeUnit.SECONDS.toNanos(TIMEOUT));
+            boolean timedOut = !ended && !outOfMemory;
             long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
-            if (timedOut) {
-                // Kill through the handle: on Linux, Process.destroyForcibly() also closes our end of the pipes under the readers.
-                process.descendants().forEach(ProcessHandle::destroyForcibly);
-                process.toHandle().destroyForcibly();
+            if (slot.user != null) {
+                // Also after a normal exit: what the program left in the background must not hold its output open.
+                slot.user.killAll();
+            }
+            if (!ended) {
+                if (slot.user == null) {
+                    // Kill through the handle: on Linux, Process.destroyForcibly() also closes our end of the pipes under the readers.
+                    process.descendants().forEach(ProcessHandle::destroyForcibly);
+                    process.toHandle().destroyForcibly();
+                }
                 for (Future<Void> reader : List.of(outputFuture, errorFuture)) {
                     try {
                         reader.get(KILLED_READER_JOIN_MILLIS, TimeUnit.MILLISECONDS);
@@ -284,7 +340,8 @@ public class CompilerService {
                         // An orphaned grandchild can hold the pipe open; report what has arrived so far.
                     }
                 }
-                return runResult(formatMessage("error", "Execution timed out"), stdout.text(), stderr.text(), null, true, durationMs);
+                String reason = timedOut ? "Execution timed out" : "Memory limit exceeded";
+                return runResult(formatMessage("error", reason), stdout.text(), stderr.text(), null, timedOut, durationMs);
             }
 
             outputFuture.get(READER_JOIN_TIMEOUT, TimeUnit.SECONDS);
@@ -306,18 +363,15 @@ public class CompilerService {
         } catch (Exception e) {
             return formatMessage("error", e.getMessage());
         } finally {
-            if (process != null) {
+            if (process != null && slot.user == null) {
                 process.descendants().forEach(ProcessHandle::destroyForcibly);
                 process.destroyForcibly();
             }
         }
     }
 
-    /**
-     * @param inputStr legacy whitespace-separated values, checked against the reads found in the source
-     * @param stdin    raw standard input, passed through untouched; wins over {@code inputStr} when present
-     */
-    public ResponseEntity<Map<String, Object>> compile(String javaCode, String inputStr, String stdin) {
+    /** The answer to missing or oversized fields, or null. The web pod asks too, before it copies anything. */
+    static ResponseEntity<Map<String, Object>> refuse(String javaCode, String stdin) {
         if (javaCode == null || javaCode.isBlank()) {
             return formatMessage(HttpStatus.BAD_REQUEST, "error", "The 'code' field is required.");
         }
@@ -328,6 +382,15 @@ public class CompilerService {
         if (stdin != null && stdin.length() > MAX_STDIN_CHARS) {
             return formatMessage(HttpStatus.PAYLOAD_TOO_LARGE, "error",
                     "Stdin is too large: the limit is " + MAX_STDIN_CHARS + " characters.");
+        }
+        return null;
+    }
+
+    @Override
+    public ResponseEntity<Map<String, Object>> compile(String javaCode, String inputStr, String stdin) {
+        ResponseEntity<Map<String, Object>> refusal = refuse(javaCode, stdin);
+        if (refusal != null) {
+            return refusal;
         }
         String className = extractClassName(javaCode);
         if (className == null) {
@@ -344,46 +407,26 @@ public class CompilerService {
             }
         }
 
-        if (!runSlots.tryAcquire()) {
-            ResponseEntity<Map<String, Object>> busy = formatMessage(HttpStatus.SERVICE_UNAVAILABLE, "error",
-                    "The server is busy running other programs. Please retry in a few seconds.");
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .header(HttpHeaders.RETRY_AFTER, "5")
-                    .body(busy.getBody());
+        Slot slot = slots.poll();
+        if (slot == null) {
+            return busy("The server is busy running other programs. Please retry in a few seconds.");
         }
 
         Path requestTempDir = null;
         try {
-            requestTempDir = Files.createTempDirectory("java-compiler-request-");
-            Path sourceFile = requestTempDir.resolve(className + ".java");
-            Files.writeString(sourceFile, javaCode);
-
-            JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-            if (compiler == null) {
-                return formatMessage("error", "No Java compiler available: run the server on a JDK, not a JRE.");
+            CompileWorker.Result compiled = compilers.submit(CompileWorker.COMPILE, className, javaCode);
+            if (compiled.failed()) {
+                return formatMessage("error", "The code could not be compiled: the compiler ran out of time or memory.");
             }
-            DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
-            boolean compilationSuccess;
-            String mainClass = className;
-            try (StandardJavaFileManager fileManager = compiler.getStandardFileManager(diagnostics, null, null)) {
-                Iterable<? extends JavaFileObject> compilationUnits = fileManager.getJavaFileObjects(sourceFile.toFile());
-                compilationSuccess = compiler.getTask(null, fileManager, diagnostics,
-                        List.of("-d", requestTempDir.toString()), null, compilationUnits).call();
-                if (compilationSuccess) {
-                    mainClass = findMainClass(compiler, fileManager, sourceFile, className);
-                }
-            }
-
-            if (!compilationSuccess) {
+            if (!compiled.success()) {
                 List<Map<String, Object>> errorDetails = new ArrayList<>();
-                for (Diagnostic<? extends JavaFileObject> diagnostic : diagnostics.getDiagnostics()) {
+                for (CompileWorker.Problem problem : compiled.problems()) {
                     Map<String, Object> errorInfo = new HashMap<>();
-                    long lineNumber = diagnostic.getLineNumber();
-                    if (lineNumber > 0) {
-                        errorInfo.put("line", (int) lineNumber);
-                        errorInfo.put("column", columnOf(javaCode, diagnostic.getPosition()));
+                    if (problem.line() > 0) {
+                        errorInfo.put("line", problem.line());
+                        errorInfo.put("column", problem.column());
                     }
-                    errorInfo.put("message", diagnostic.getMessage(null));
+                    errorInfo.put("message", problem.message());
                     errorDetails.add(errorInfo);
                 }
                 return ResponseEntity.ok(Map.of(
@@ -399,83 +442,83 @@ public class CompilerService {
                     return formatMessage("error", problem.toString());
                 }
             }
-            return execute(requestTempDir, mainClass, stdin);
+            requestTempDir = Files.createTempDirectory("java-compiler-request-");
+            writeClasses(requestTempDir, compiled.classes(), slot.user);
+            return execute(slot, requestTempDir, compiled.mainClass(), stdin);
+        } catch (TimeoutException e) {
+            return busy("The server is busy compiling other programs. Please retry in a few seconds.");
         } catch (Exception e) {
             return formatMessage("error", e.getMessage());
         } finally {
-            runSlots.release();
             deleteDirectory(requestTempDir);
+            release(slot);
         }
     }
 
-    /** Reports what javac thinks of the code, warnings included, without generating or running anything. */
+    private static void writeClasses(Path dir, Map<String, byte[]> classes, SandboxUser user) throws IOException {
+        for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
+            Path file = dir.resolve(entry.getKey()).normalize();
+            if (!file.startsWith(dir)) {
+                throw new IOException("Bad class name");
+            }
+            Files.createDirectories(file.getParent());
+            Files.write(file, entry.getValue());
+        }
+        if (user != null) {
+            // Readable for this run's user alone, and writable for nobody but the server.
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-x---"));
+            Files.setAttribute(dir, "unix:gid", user.uid);
+        }
+    }
+
+    private ResponseEntity<Map<String, Object>> busy(String message) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, "5")
+                .body(formatMessage("error", message).getBody());
+    }
+
+    @Override
     public ResponseEntity<Map<String, Object>> check(String javaCode) {
-        if (javaCode == null || javaCode.isBlank()) {
-            return formatMessage(HttpStatus.BAD_REQUEST, "error", "The 'code' field is required.");
+        ResponseEntity<Map<String, Object>> refusal = refuse(javaCode, null);
+        if (refusal != null) {
+            return refusal;
         }
-        if (javaCode.length() > MAX_CODE_CHARS) {
-            return formatMessage(HttpStatus.PAYLOAD_TOO_LARGE, "error",
-                    "Code is too large: the limit is " + MAX_CODE_CHARS + " characters.");
-        }
-        if (!checkSlots.tryAcquire()) {
-            return formatMessage(HttpStatus.SERVICE_UNAVAILABLE, "error", "The server is busy. Please retry in a few seconds.");
-        }
+        boolean acquired = false;
         try {
-            String className = Objects.requireNonNullElse(extractClassName(javaCode), "Main");
-            JavaFileObject source = new SimpleJavaFileObject(URI.create("string:///" + className + ".java"), JavaFileObject.Kind.SOURCE) {
-                @Override
-                public CharSequence getCharContent(boolean ignoreEncodingErrors) {
-                    return javaCode;
-                }
-            };
-            JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-            DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
-            try (StandardJavaFileManager fileManager = compiler.getStandardFileManager(diagnostics, null, null)) {
-                JavacTask task = (JavacTask) compiler.getTask(null, fileManager, diagnostics,
-                        List.of("-proc:none", "-implicit:none", "-Xlint:unchecked,deprecation,removal,rawtypes,static,divzero,empty,fallthrough"),
-                        null, List.of(source));
-                task.analyze();
+            acquired = checkSlots.tryAcquire(CHECK_WAIT, TimeUnit.SECONDS);
+            if (!acquired) {
+                return busy("The server is busy. Please retry in a few seconds.");
+            }
+            CompileWorker.Result checked = compilers.submit(CompileWorker.CHECK,
+                    Objects.requireNonNullElse(extractClassName(javaCode), "Main"), javaCode);
+            if (checked.failed()) {
+                return formatMessage(HttpStatus.UNPROCESSABLE_ENTITY, "error", "The code could not be checked.");
             }
             List<Map<String, Object>> problems = new ArrayList<>();
-            for (Diagnostic<? extends JavaFileObject> diagnostic : diagnostics.getDiagnostics()) {
-                if (diagnostic.getKind() == Diagnostic.Kind.NOTE || diagnostic.getLineNumber() <= 0) {
-                    continue;
-                }
+            for (CompileWorker.Problem found : checked.problems()) {
                 Map<String, Object> problem = new LinkedHashMap<>();
-                problem.put("severity", diagnostic.getKind() == Diagnostic.Kind.ERROR ? "error" : "warning");
-                problem.put("line", (int) diagnostic.getLineNumber());
-                int start = (int) diagnostic.getStartPosition();
-                int end = (int) diagnostic.getEndPosition();
-                // The whole expression when it fits on one line; otherwise (say, a whole class) just the point javac names.
-                if (start >= 0 && start < end && end <= javaCode.length() && javaCode.substring(start, end).indexOf('\n') < 0) {
-                    problem.put("column", columnOf(javaCode, start));
-                    problem.put("endColumn", columnOf(javaCode, end));
-                } else {
-                    problem.put("column", columnOf(javaCode, diagnostic.getPosition()));
+                problem.put("severity", found.severity());
+                problem.put("line", found.line());
+                problem.put("column", found.column());
+                if (found.endColumn() > 0) {
+                    problem.put("endColumn", found.endColumn());
                 }
-                problem.put("message", diagnostic.getMessage(null));
+                problem.put("message", found.message());
                 problems.add(problem);
             }
             return ResponseEntity.ok(Map.of("problems", problems));
-        } catch (IOException | RuntimeException | StackOverflowError e) {
-            // javac itself can fail on pathological code.
-            return formatMessage(HttpStatus.UNPROCESSABLE_ENTITY, "error", "The code could not be checked.");
+        } catch (TimeoutException e) {
+            return busy("The server is busy. Please retry in a few seconds.");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return busy("The server is restarting. Please retry in a few seconds.");
         } finally {
-            checkSlots.release();
+            if (acquired) {
+                checkSlots.release();
+            }
         }
     }
 
-    /** 1-based column in UTF-16 units. Diagnostic.getColumnNumber() expands tabs, which would not match an editor's position. */
-    static int columnOf(String source, long position) {
-        if (position < 0 || position > source.length()) {
-            return 1;
-        }
-        int pos = (int) position;
-        int lineStart = Math.max(source.lastIndexOf('\n', pos - 1), source.lastIndexOf('\r', pos - 1)) + 1;
-        return pos - lineStart + 1;
-    }
-
-    private void deleteDirectory(Path dir) {
+    static void deleteDirectory(Path dir) {
         if (dir == null) {
             return;
         }

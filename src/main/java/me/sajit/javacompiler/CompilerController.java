@@ -6,6 +6,7 @@ import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
 import io.github.bucket4j.ConsumptionProbe;
 import io.github.bucket4j.Refill;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -16,10 +17,11 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 @RestController
+@Profile("!runner")
 @RequestMapping("/api")
 public class CompilerController {
 
-    private final CompilerService compilerService;
+    private final CodeRunner codeRunner;
 
     // Idle clients expire, so the map cannot grow without bound; the size cap is a backstop against floods of spoofed IPs.
     private final Cache<String, Bucket> buckets = newBucketCache();
@@ -30,8 +32,8 @@ public class CompilerController {
     private static final int CHECK_LIMIT = 60;
     private static final Duration TIME_FRAME = Duration.ofSeconds(30);
 
-    public CompilerController(CompilerService compilerService) {
-        this.compilerService = compilerService;
+    public CompilerController(CodeRunner codeRunner) {
+        this.codeRunner = codeRunner;
     }
 
     @PostMapping("/compile")
@@ -39,7 +41,7 @@ public class CompilerController {
                                                            @RequestHeader(value = "CF-Connecting-IP", required = false) String cfConnectingIp,
                                                            @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor) {
         return rateLimited(buckets, REQUEST_LIMIT, clientIp(cfConnectingIp, forwardedFor),
-                () -> compilerService.compile(request.get("code"), request.get("input"), request.get("stdin")));
+                () -> codeRunner.compile(request.get("code"), request.get("input"), request.get("stdin")));
     }
 
     @PostMapping("/check")
@@ -47,7 +49,7 @@ public class CompilerController {
                                                          @RequestHeader(value = "CF-Connecting-IP", required = false) String cfConnectingIp,
                                                          @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor) {
         return rateLimited(checkBuckets, CHECK_LIMIT, clientIp(cfConnectingIp, forwardedFor),
-                () -> compilerService.check(request.get("code")));
+                () -> codeRunner.check(request.get("code")));
     }
 
     private static ResponseEntity<Map<String, Object>> rateLimited(Cache<String, Bucket> buckets, int limit, String ipAddress,
