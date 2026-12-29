@@ -262,6 +262,18 @@ class CompilerApiTest {
     }
 
     @Test
+    void rejectsHugeBodiesAndHugeClasses() throws Exception {
+        compile(Map.of("code", HELLO, "input", "x".repeat(RequestSizeLimit.MAX_BODY_BYTES))).andExpect(status().isPayloadTooLarge());
+        // Each nested finally block is copied into every exit, so these 20 KB become 3.5 MB of class file.
+        StringBuilder code = new StringBuilder("public class Main {\n");
+        for (int m = 0; m < 100; m++) {
+            code.append("static void m").append(m).append("(int i) {").append("try { i++; } finally {".repeat(8)).append("i++;").append("}".repeat(8)).append("}\n");
+        }
+        compile(Map.of("code", code + "public static void main(String[] a) {} }"))
+                .andExpect(jsonPath("$.errors[0].message").value(org.hamcrest.Matchers.containsString("too large")));
+    }
+
+    @Test
     void rateLimitsPerClientAndSendsHeaders() throws Exception {
         String ip = UUID.randomUUID().toString();
         // A bad request is still counted, and is cheap to serve.

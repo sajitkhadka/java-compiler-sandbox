@@ -182,6 +182,11 @@ Build a jar with `./mvnw clean package`.
 docker run -p 8080:8080 online-java-compiler:latest
 ```
 
+> ⚠️ Started like this, submitted programs run as the server's own user. That is fine on your own machine, but do not put it
+> on the internet. For that, run the `web` and `runner` profiles as two containers:
+> [how isolation works](docs/adr/0001-run-submitted-code-in-a-separate-runner.md), with a working `docker run` setup in
+> [`scripts/isolation_test.py`](scripts/isolation_test.py), which also attacks it.
+
 ## 🤝 Contributions
 
 Contributions, issues and feature requests are welcome - open a pull request or an
