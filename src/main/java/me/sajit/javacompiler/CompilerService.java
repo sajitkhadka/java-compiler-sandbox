@@ -2,6 +2,7 @@ package me.sajit.javacompiler;
 
 import jakarta.annotation.PreDestroy;
 import me.sajit.javacompiler.worker.CompileWorker;
+import me.sajit.javacompiler.worker.DebugRecorder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpHeaders;
@@ -19,6 +20,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -32,16 +34,20 @@ public class CompilerService implements CodeRunner {
     static final int MAX_CODE_CHARS = 64 * 1024;
     static final int MAX_OUTPUT_CHARS = 64 * 1024;
     static final int MAX_STDIN_CHARS = 64 * 1024;
+    private static final int MAX_TRACE_CHARS = 3 << 20; // A little over where the recorder stops by itself.
     private static final int MAX_INPUT_COUNT = 100;
     private static final int MAX_CONCURRENT_RUNS = 4;
+    private static final int MAX_CONCURRENT_DEBUGS = 2; // They need more memory.
     private static final int COMPILE_WORKERS = 2;
     private static final int MAX_CONCURRENT_CHECKS = COMPILE_WORKERS - 1; // Typing never takes the last compiler.
     private static final int CHECK_WAIT = 1; //sec
     private static final int FIRST_RUN_UID = 20001;
     private static final int FIRST_WORKER_UID = 20101;
     private static final long MAX_RUN_MEMORY = 320L << 20; // All processes of one run together.
+    private static final long MAX_DEBUG_MEMORY = 448L << 20; // The recorder is a second JVM.
     private static final int MEMORY_POLL_MILLIS = 100;
     private static final int TIMEOUT = 5; //sec
+    private static final int DEBUG_TIMEOUT = 12; //sec, of which the recorder records 6
     private static final int READER_JOIN_TIMEOUT = 2; //sec
     private static final int KILLED_READER_JOIN_MILLIS = 500;
     // Only what the JVM needs to start; everything else in the server's environment is withheld from user code.
@@ -52,6 +58,7 @@ public class CompilerService implements CodeRunner {
     private final BlockingQueue<Slot> slots = new LinkedBlockingQueue<>();
     // Separate from the run slots, so people typing never keep others from running.
     private final Semaphore checkSlots = new Semaphore(MAX_CONCURRENT_CHECKS);
+    private final Semaphore debugSlots = new Semaphore(MAX_CONCURRENT_DEBUGS);
     private final CompilePool compilers;
 
     /** Where one program at a time runs. {@code user} and {@code workDir} are null when not isolated. */
@@ -220,12 +227,17 @@ public class CompilerService implements CodeRunner {
     }
 
     /**
-     * Drains a stream completely but keeps only the first {@code MAX_OUTPUT_CHARS} chars, so a chatty program can neither
+     * Drains a stream completely but keeps only the first {@code max} chars, so a chatty program can neither
      * block on a full pipe nor exhaust our heap. What has arrived so far can be read even while the drain is stuck or failed.
      */
     private static final class CappedOutput {
+        private final int max;
         private final StringBuilder sb = new StringBuilder();
         private boolean truncated;
+
+        CappedOutput(int max) {
+            this.max = max;
+        }
 
         Void drain(InputStream stream) throws IOException {
             try (Reader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
@@ -239,7 +251,7 @@ public class CompilerService implements CodeRunner {
         }
 
         private synchronized void append(char[] buf, int n) {
-            int room = MAX_OUTPUT_CHARS - sb.length();
+            int room = max - sb.length();
             if (room > 0) {
                 sb.append(buf, 0, Math.min(n, room));
             }
@@ -248,8 +260,13 @@ public class CompilerService implements CodeRunner {
             }
         }
 
+        /** Without a last line that was cut off. */
+        synchronized String wholeLines() {
+            return sb.substring(0, sb.lastIndexOf("\n") + 1);
+        }
+
         synchronized String text() {
-            return truncated ? sb + "\n... output truncated at " + MAX_OUTPUT_CHARS + " characters" : sb.toString();
+            return truncated ? sb + "\n... output truncated at " + max + " characters" : sb.toString();
         }
     }
 
@@ -285,13 +302,30 @@ public class CompilerService implements CodeRunner {
         return ResponseEntity.status(base.getStatusCode()).body(body);
     }
 
-    private ResponseEntity<Map<String, Object>> execute(Slot slot, Path classDir, String className, String stdin) {
+    /** Adds what only a recorded run has. */
+    private static ResponseEntity<Map<String, Object>> withTrace(ResponseEntity<Map<String, Object>> result, String trace) {
+        result.getBody().put("output", result.getBody().get("stdout"));
+        // Text and not JSON: it comes from the program's own processes, so nothing on the way should have to read it.
+        result.getBody().put("trace", trace);
+        return result;
+    }
+
+    /** @param breakpoints null to just run the program, else it is recorded */
+    private ResponseEntity<Map<String, Object>> execute(Slot slot, Path classDir, String className, String stdin, List<Integer> breakpoints) {
+        boolean debug = breakpoints != null;
         Process process = null;
         try {
             Path workDir = slot.workDir != null ? slot.workDir : Files.createDirectory(classDir.resolve("work"));
             List<String> command = List.of("java", "-Xmx128m", "-Xss512k", "-XX:+UseSerialGC", "-XX:+ExitOnOutOfMemoryError", "-XX:-UsePerfData",
                     "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Djava.io.tmpdir=" + workDir,
                     "-cp", classDir.toString(), className);
+            if (debug) {
+                List<String> recorder = new ArrayList<>(List.of("java", "-Xmx96m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:-UsePerfData",
+                        "-XX:+ExitOnOutOfMemoryError", "-cp", compilers.classDir().toString(), DebugRecorder.class.getName(),
+                        breakpoints.stream().map(String::valueOf).collect(Collectors.joining(","))));
+                recorder.addAll(command);
+                command = recorder;
+            }
             ProcessBuilder processBuilder = new ProcessBuilder(slot.user != null ? slot.user.wrap(workDir, command) : command);
             if (slot.user == null) {
                 processBuilder.directory(workDir.toFile());
@@ -303,8 +337,9 @@ public class CompilerService implements CodeRunner {
             final Process proc = process;
 
             // Start the readers first: if they only start after the process exits, anything beyond the pipe buffer deadlocks it.
-            CappedOutput stdout = new CappedOutput();
-            CappedOutput stderr = new CappedOutput();
+            // The recorder writes its trace to stdout, and all that the program prints to stderr.
+            CappedOutput stdout = new CappedOutput(debug ? MAX_TRACE_CHARS : MAX_OUTPUT_CHARS);
+            CappedOutput stderr = new CappedOutput(MAX_OUTPUT_CHARS);
             Future<Void> outputFuture = EXECUTOR.submit(() -> stdout.drain(proc.getInputStream()));
             Future<Void> errorFuture = EXECUTOR.submit(() -> stderr.drain(proc.getErrorStream()));
             EXECUTOR.submit(() -> {
@@ -315,12 +350,13 @@ public class CompilerService implements CodeRunner {
                 }
             });
 
+            long maxMemory = debug ? MAX_DEBUG_MEMORY : MAX_RUN_MEMORY;
             boolean outOfMemory = false;
             boolean ended;
             do {
                 ended = process.waitFor(MEMORY_POLL_MILLIS, TimeUnit.MILLISECONDS);
-                outOfMemory = !ended && slot.user != null && (slot.user.memoryBytes() > MAX_RUN_MEMORY || SandboxUser.containerNearlyFull());
-            } while (!ended && !outOfMemory && System.nanoTime() - startedAt < TimeUnit.SECONDS.toNanos(TIMEOUT));
+                outOfMemory = !ended && slot.user != null && (slot.user.memoryBytes() > maxMemory || SandboxUser.containerNearlyFull());
+            } while (!ended && !outOfMemory && System.nanoTime() - startedAt < TimeUnit.SECONDS.toNanos(debug ? DEBUG_TIMEOUT : TIMEOUT));
             boolean timedOut = !ended && !outOfMemory;
             long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
             if (slot.user != null) {
@@ -341,13 +377,16 @@ public class CompilerService implements CodeRunner {
                     }
                 }
                 String reason = timedOut ? "Execution timed out" : "Memory limit exceeded";
+                if (debug) {
+                    return withTrace(runResult(formatMessage("error", reason), stderr.text(), "", null, timedOut, durationMs), stdout.wholeLines());
+                }
                 return runResult(formatMessage("error", reason), stdout.text(), stderr.text(), null, timedOut, durationMs);
             }
 
             outputFuture.get(READER_JOIN_TIMEOUT, TimeUnit.SECONDS);
             errorFuture.get(READER_JOIN_TIMEOUT, TimeUnit.SECONDS);
-            String output = stdout.text();
-            String error = stderr.text();
+            String output = debug ? stderr.text() : stdout.text();
+            String error = debug ? "" : stderr.text();
             String combinedOutput = (output + error).trim();
 
             int exitCode = process.exitValue();
@@ -356,7 +395,8 @@ public class CompilerService implements CodeRunner {
                     : ResponseEntity.ok(Map.of(
                             "status", "success",
                             "message", combinedOutput.isEmpty() ? "No output" : combinedOutput));
-            return runResult(base, output, error, exitCode, false, durationMs);
+            ResponseEntity<Map<String, Object>> result = runResult(base, output, error, exitCode, false, durationMs);
+            return debug ? withTrace(result, stdout.wholeLines()) : result;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return formatMessage("error", "Execution interrupted");
@@ -392,12 +432,7 @@ public class CompilerService implements CodeRunner {
         if (refusal != null) {
             return refusal;
         }
-        String className = extractClassName(javaCode);
-        if (className == null) {
-            return formatMessage(HttpStatus.BAD_REQUEST, "error", "No class declaration found in the code.");
-        }
-
-        if (stdin == null) {
+        if (stdin == null && extractClassName(javaCode) != null) {
             Map<String, Object> validationResult = validateInputArguments(javaCode, inputStr);
             if (!(boolean) validationResult.get("isValid")) {
                 return ResponseEntity.ok(Map.of(
@@ -407,6 +442,30 @@ public class CompilerService implements CodeRunner {
             }
         }
 
+        return compileAndRun(javaCode, inputStr, stdin, null);
+    }
+
+    @Override
+    public ResponseEntity<Map<String, Object>> debug(String javaCode, String stdin, List<Integer> breakpoints) {
+        ResponseEntity<Map<String, Object>> refusal = refuse(javaCode, stdin);
+        if (refusal != null) {
+            return refusal;
+        }
+        if (!debugSlots.tryAcquire()) {
+            return busy("The server is busy debugging other programs. Please retry in a few seconds.");
+        }
+        try {
+            return compileAndRun(javaCode, null, stdin == null ? "" : stdin, breakpoints);
+        } finally {
+            debugSlots.release();
+        }
+    }
+
+    private ResponseEntity<Map<String, Object>> compileAndRun(String javaCode, String inputStr, String stdin, List<Integer> breakpoints) {
+        String className = extractClassName(javaCode);
+        if (className == null) {
+            return formatMessage(HttpStatus.BAD_REQUEST, "error", "No class declaration found in the code.");
+        }
         Slot slot = slots.poll();
         if (slot == null) {
             return busy("The server is busy running other programs. Please retry in a few seconds.");
@@ -414,7 +473,8 @@ public class CompilerService implements CodeRunner {
 
         Path requestTempDir = null;
         try {
-            CompileWorker.Result compiled = compilers.submit(CompileWorker.COMPILE, className, javaCode);
+            CompileWorker.Result compiled = compilers.submit(
+                    breakpoints == null ? CompileWorker.COMPILE : CompileWorker.COMPILE_FOR_DEBUG, className, javaCode);
             if (compiled.failed()) {
                 return formatMessage("error", "The code could not be compiled: the compiler ran out of time or memory.");
             }
@@ -444,7 +504,7 @@ public class CompilerService implements CodeRunner {
             }
             requestTempDir = Files.createTempDirectory("java-compiler-request-");
             writeClasses(requestTempDir, compiled.classes(), slot.user);
-            return execute(slot, requestTempDir, compiled.mainClass(), stdin);
+            return execute(slot, requestTempDir, compiled.mainClass(), stdin, breakpoints);
         } catch (TimeoutException e) {
             return busy("The server is busy compiling other programs. Please retry in a few seconds.");
         } catch (Exception e) {

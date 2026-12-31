@@ -44,6 +44,15 @@ public class CompilerController {
                 () -> codeRunner.compile(request.get("code"), request.get("input"), request.get("stdin")));
     }
 
+    /** Counts as a run. */
+    @PostMapping("/debug")
+    public ResponseEntity<Map<String, Object>> debugCode(@RequestBody DebugRequest request,
+                                                         @RequestHeader(value = "CF-Connecting-IP", required = false) String cfConnectingIp,
+                                                         @RequestHeader(value = "X-Forwarded-For", required = false) String forwardedFor) {
+        return rateLimited(buckets, REQUEST_LIMIT, clientIp(cfConnectingIp, forwardedFor),
+                () -> codeRunner.debug(request.code(), request.stdin(), request.breakpoints()));
+    }
+
     @PostMapping("/check")
     public ResponseEntity<Map<String, Object>> checkCode(@RequestBody Map<String, String> request,
                                                          @RequestHeader(value = "CF-Connecting-IP", required = false) String cfConnectingIp,

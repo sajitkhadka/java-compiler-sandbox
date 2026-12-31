@@ -37,6 +37,11 @@ public class RunnerController {
         return runner.compile(request.get("code"), request.get("input"), request.get("stdin"));
     }
 
+    @PostMapping("/debug")
+    public ResponseEntity<Map<String, Object>> debug(@RequestBody DebugRequest request) {
+        return runner.debug(request.code(), request.stdin(), request.breakpoints());
+    }
+
     @PostMapping("/check")
     public ResponseEntity<Map<String, Object>> check(@RequestBody Map<String, String> request) {
         return runner.check(request.get("code"));

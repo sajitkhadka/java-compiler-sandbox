@@ -21,6 +21,7 @@ import java.util.*;
 public final class CompileWorker {
     public static final int COMPILE = 1;
     public static final int CHECK = 2;
+    public static final int COMPILE_FOR_DEBUG = 3; // Keeps the names of local variables.
     private static final int MAX_BLOCK = 16 * 1024 * 1024;
     private static final int MAX_CLASS_BYTES = 2 * 1024 * 1024; // Small source can make huge classes.
     private static final int MAX_ITEMS = 10_000;
@@ -42,7 +43,7 @@ public final class CompileWorker {
             String code = readString(in);
             Result result;
             try {
-                result = op == CHECK ? check(className, code) : compile(className, code);
+                result = op == CHECK ? check(className, code) : compile(className, code, op == COMPILE_FOR_DEBUG);
             } catch (IOException | RuntimeException | StackOverflowError e) {
                 result = new Result(true, false, List.of(), className, Map.of());
             }
@@ -122,14 +123,14 @@ public final class CompileWorker {
         return new String(readBlock(in), StandardCharsets.UTF_8);
     }
 
-    private static Result compile(String className, String code) throws IOException {
+    private static Result compile(String className, String code, boolean debug) throws IOException {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         try (ClassCollector files = new ClassCollector(compiler.getStandardFileManager(diagnostics, null, null))) {
             JavaFileObject source = new Source(className, code);
             // The class path names nothing that exists, so submitted code sees the JDK and not this worker's classes.
             boolean success = compiler.getTask(null, files, diagnostics,
-                    List.of("-proc:none", "-implicit:none", "-classpath", "no-class-path"), null, List.of(source)).call();
+                    List.of("-proc:none", "-implicit:none", "-classpath", "no-class-path", debug ? "-g" : "-g:source,lines"), null, List.of(source)).call();
             List<Problem> problems = new ArrayList<>();
             if (!success) {
                 for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {

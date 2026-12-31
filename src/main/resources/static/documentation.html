@@ -8,8 +8,8 @@
     <link rel="canonical" href="https://jvmpad.com/docs">
 
     <!-- SEO Meta Tags -->
-    <meta name="description" content="Free online Java compiler REST API. Compile and run Java code with one POST request - curl, JavaScript and Python examples, response format and rate limits (30 requests per 30 seconds).">
-    <meta name="keywords" content="Java compiler API, free code execution API, run Java code API, online compiler REST API, Java code runner, rate limit">
+    <meta name="description" content="Free online Java compiler REST API. Compile, run or debug Java code with one POST request: curl, JavaScript and Python examples, response format and rate limits.">
+    <meta name="keywords" content="Java compiler API, free code execution API, run Java code API, online compiler REST API, Java code runner, Java debugger API, rate limit">
     <meta name="author" content="Sajit Khadka">
     <meta name="robots" content="index, follow">
     <meta property="og:title" content="JVMPad: Free Java Compiler API - Documentation &amp; Rate Limits">
@@ -119,6 +119,14 @@
     ]
 }</pre>
     <p>Compiles only. It has its own limit of 60 requests per 30 seconds per client IP.</p>
+
+    <h3>Debugging</h3>
+    <pre>POST /api/debug   {"code": "String", "stdin": "String (optional)", "breakpoints": [Number] (optional)}</pre>
+    <p>Runs the program once and records every line it runs, with the call stack and the variables. The answer is that of
+       <code>/api/compile</code>, plus <code>output</code> (everything printed) and <code>trace</code>: text with one JSON object per line,
+       in the <a href="https://github.com/sajitkhadka/java-compiler-sandbox/blob/main/docs/debug-trace.md" rel="noopener">trace format</a>.
+       With breakpoints, the recording starts at the first one reached. It ends after 2,000 steps, 2 MB or 6 seconds, and the
+       program then runs on without it, for up to 12 seconds in all. It counts as a run for the rate limit, and 2 programs can be debugged at once server-wide.</p>
 
     <h3>Example</h3>
     <p>Use the following request with curl:</p>

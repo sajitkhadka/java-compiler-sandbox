@@ -1,4 +1,4 @@
-# JVMPad - Free Online Java Compiler & REST API
+# JVMPad - Free Online Java Compiler, Debugger & REST API
 
 Compile and run Java code from your browser or from any language with a single HTTP request.
 Free, no sign-up, no API key. Built with Spring Boot 3 and Java 21.
@@ -12,6 +12,7 @@ Free, no sign-up, no API key. Built with Spring Boot 3 and Java 21.
 
 -   Full-page Java editor built on Monaco, the editor inside VS Code: bracket matching and auto-closing, multi-cursor, find, folding, the F1 command palette, optional Vim keys
 -   Errors and warnings from `javac` while you type (squiggles, hover, F8), with a quick fix for missing imports; stack traces link back to the code
+-   A debugger: breakpoints, step over, into, out and backwards, with variables, call stack and output at every step
 -   Completion for keywords, common JDK classes (adds the import) and snippets (`psvm`, `sout`, `fori`)
 -   Share links that carry the program in the URL itself, so nothing is stored on the server
 -   Runnable examples, open/download `.java` files, and drafts kept in the browser
@@ -77,6 +78,15 @@ Malformed requests use real HTTP codes with the same body shape:
 | 429  | rate limit exceeded (see below)                               |
 | 503  | the server is already running its maximum parallel programs; retry after the `Retry-After` seconds |
 
+### Debugging
+
+`POST /api/debug` with `{"code": "...", "stdin": "...", "breakpoints": [12]}` runs the program once and adds a recording of
+every line it ran, with the call stack and the variables: [`docs/debug-trace.md`](docs/debug-trace.md). It counts as a run.
+
+The server records up to 2,000 steps, 2 MB or 6 seconds; the program then finishes without a recording. With breakpoints the
+recording starts at the first one reached, so set one to look at something late in a long run. On the page, click left of a
+line number (or press F9) for a breakpoint; F5, F10 and F11 work as in VS Code, and Shift+F10 steps back.
+
 ### Checking without running
 
 `POST /api/check` with `{"code": "..."}` compiles only and returns every error and warning. It has its own limit of
@@ -136,12 +146,12 @@ print(r.json())
 | Limit               | Value                                         |
 | ------------------- | --------------------------------------------- |
 | Request rate        | **30 requests per 30 seconds per client IP**  |
-| Execution timeout   | 5 seconds per run                             |
+| Execution timeout   | 5 seconds per run, 12 when debugging          |
 | Input values        | at most 100 per request                       |
 | Code size           | 64 KB                                         |
 | Output size         | first 64 KB of output is returned, the rest is truncated |
 | Program memory      | 128 MB heap                                   |
-| Parallel runs       | 4 programs at once, server-wide               |
+| Parallel runs       | 4 programs at once, server-wide; 2 of them debugging |
 | Cost                | Free                                          |
 
 When you exceed the request rate the API returns `HTTP 429 Too Many Requests`:
