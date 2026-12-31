@@ -28,7 +28,7 @@ import java.util.Set;
 public class RemoteRunner implements CodeRunner {
     private static final Logger log = LoggerFactory.getLogger(RemoteRunner.class);
     // Waiting for a compiler, compiling and running all have their own limits in the runner; this only catches a dead one.
-    private static final Duration TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration TIMEOUT = Duration.ofSeconds(40);
     // The runner is the less trusted side, so its answer is bounded too.
     private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
     private static final Set<Integer> EXPECTED = Set.of(200, 400, 413, 422, 503);
@@ -60,6 +60,12 @@ public class RemoteRunner implements CodeRunner {
     }
 
     @Override
+    public ResponseEntity<Map<String, Object>> debug(String javaCode, String stdin, List<Integer> breakpoints) {
+        ResponseEntity<Map<String, Object>> refusal = CompilerService.refuse(javaCode, stdin);
+        return refusal != null ? refusal : post("/internal/debug", new DebugRequest(javaCode, stdin, breakpoints));
+    }
+
+    @Override
     public ResponseEntity<Map<String, Object>> check(String javaCode) {
         ResponseEntity<Map<String, Object>> refusal = CompilerService.refuse(javaCode, null);
         if (refusal != null) {
@@ -70,7 +76,7 @@ public class RemoteRunner implements CodeRunner {
         return post("/internal/check", body);
     }
 
-    private ResponseEntity<Map<String, Object>> post(String path, Map<String, String> body) {
+    private ResponseEntity<Map<String, Object>> post(String path, Object body) {
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + path)).timeout(TIMEOUT)
                     .header(HttpHeaders.CONTENT_TYPE, "application/json")

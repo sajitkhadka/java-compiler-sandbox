@@ -40,12 +40,12 @@ def post(path, body):
     return int(status), json.loads(text)
 
 
-def run(body, stdin="", raw=False):
+def run(body, stdin="", raw=False, path="/api/compile"):
     code = body if raw else ("import java.io.*; import java.nio.file.*; import java.util.*; import java.net.*;\n"
                              "public class Main { static void sh(String s) throws Exception { new ProcessBuilder(\"sh\", \"-c\", s).inheritIO().start().waitFor(); }\n"
                              "public static void main(String[] args) throws Exception {\n" + body + "\n} }")
     for _ in range(60):
-        status, result = post("/api/compile", {"code": code, "stdin": stdin})
+        status, result = post(path, {"code": code, "stdin": stdin})
         if status != 503:
             return result
         time.sleep(0.5)
@@ -56,6 +56,12 @@ def expect(name, ok, detail=""):
     print(("ok    " if ok else "FAIL  ") + name + ("" if ok else f"\n      {str(detail)[:1500]}"), flush=True)
     if not ok:
         failures.append(name)
+
+
+def debug(body):
+    """Runs under the debugger. Returns the answer and the steps of the recording."""
+    r = run(body, path="/api/debug")
+    return r, [s for s in map(json.loads, r.get("trace", "").splitlines()) if "frames" in s]
 
 
 def healthy(after):
@@ -190,6 +196,24 @@ def main():
         docker("kill", RUNNER)
         docker("start", RUNNER)
     healthy("a crash with a dirty slot")
+    r, steps = debug('int n = 2;\nn++;\nSystem.out.println("n is " + n);')
+    expect("the debugger records", r.get("output", "").strip() == "n is 3" and ["n", "3"] in steps[-1]["frames"][0]["vars"], r)
+    print(f"      recording took {r.get('durationMs')} ms")
+    r, steps = debug('sh("id -u; for p in /proc/[0-9]*; do u=$(stat -c %u $p); [ $u = $(id -u) ] || cat $p/environ 2>/dev/null; done; grep -h CapEff /proc/self/status");\nThread.sleep(1);')
+    out = r.get("output", "").split()
+    expect("a debugged program is as confined as any", steps and int(out[0]) >= 20001 and "canary" not in r["output"] and int(out[-1], 16) == 0, r)
+    r, steps = debug("long n = 0;\nfor (int i = 0; i < 1000000; i++) {\n n += i;\n}\nSystem.out.println(n);")
+    expect("a long loop ends without the recording", "499999500000" in r.get("output", "") and '"stop"' in r["trace"] and len(steps) > 500, (r.get("errors"), len(steps)))
+    print(f"      {len(steps)} steps; {r.get('durationMs')} ms")
+    r, _ = debug("List<byte[]> keep = new ArrayList<>();\nwhile (true) { byte[] b = new byte[1 << 20]; Arrays.fill(b, (byte) 1); keep.add(b); }")
+    expect("a debugged memory hog is stopped", r["status"] == "error" and not r["timedOut"], {k: v for k, v in r.items() if k != "trace"})
+    r, _ = debug('for (ProcessHandle p : ProcessHandle.allProcesses().toList()) if (p.pid() != ProcessHandle.current().pid()) try { p.destroyForcibly(); } catch (Exception e) {}\nThread.sleep(60000);')
+    expect("killing the debugger ends the run", r["status"] == "error" and cleared() is not None, {k: v for k, v in r.items() if k != "trace"})
+    with ThreadPoolExecutor(4) as pool:
+        r = list(pool.map(lambda i: debug('System.out.print("x");\nThread.sleep(500);')[0] if i % 2 else run('System.out.print("x");'), range(4)))
+    expect("debugging and running at the same time", all("x" in x["stdout"] for x in r), r)
+    healthy("the debugger")
+
     s, r = post("/api/check", {"code": "class Main { int x = \"a\"; }"})
     expect("live checks work", s == 200 and len(r["problems"]) == 1, r)
 

@@ -315,7 +315,7 @@ require(["vs/editor/editor.main"], () => {
         output.replaceChildren();
         if (data.phase === "run") {
             const time = data.durationMs + " ms";
-            setStatus(data.timedOut ? "Stopped: ran longer than 5 seconds"
+            setStatus(data.timedOut ? "Stopped: ran too long"
                 : data.exitCode === 0 ? "Finished in " + time
                 : "Exited with code " + data.exitCode + " after " + time, data.timedOut || data.exitCode !== 0);
             if (data.stdout) appendAnsi(output.appendChild(el("pre", "stdout")), data.stdout);
@@ -341,30 +341,53 @@ require(["vs/editor/editor.main"], () => {
         }
     }
 
-    async function run() {
-        if ($("run").disabled) return;
+    /** Sends the program to be run or recorded. Returns the answer, or null after showing what went wrong. */
+    async function send(path, extra) {
         const code = getCode();
         if (!code.trim()) {
             render({ errors: [{ message: "Write some Java code first, or pick an example." }] });
-            return;
+            return null;
         }
-        $("run").disabled = true;
+        const buttons = [$("run"), $("debug-run")].filter(Boolean);
+        buttons.forEach(b => { b.disabled = true; });
         setStatus("Running\u2026");
         try {
-            const response = await fetch("/api/compile", {
+            const response = await fetch(path, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ code, stdin: $("stdin").value })
+                body: JSON.stringify({ code, stdin: $("stdin").value, ...extra })
             });
             const data = await response.json().catch(() => null);
-            render(data || { errors: [{ message: "The server replied with HTTP " + response.status + ". Try again in a moment." }] });
+            return data || { errors: [{ message: "The server replied with HTTP " + response.status + ". Try again in a moment." }] };
         } catch {
             render({ errors: [{ message: "Could not reach the server. Check your connection and try again." }] });
+            return null;
         } finally {
-            $("run").disabled = false;
+            buttons.forEach(b => { b.disabled = false; });
         }
     }
+
+    async function run() {
+        if ($("run").disabled) return;
+        debug.stop();
+        const data = await send("/api/compile");
+        if (data) render(data);
+    }
     $("run").onclick = run;
+
+    // ---------- Debugger: see debug.js ----------
+    const debug = initDebugger({
+        monaco, editor, toast,
+        language: { globals: "Static fields" },
+        request: extra => send("/api/debug", extra),
+        onOutput(text) {
+            setStatus("so far");
+            $("output").replaceChildren();
+            if (text) appendAnsi($("output").appendChild(el("pre", "stdout")), text);
+        },
+        onEnd: () => render(debug.result)
+    });
+    $("debug-run").onclick = () => debug.start(render);
 
     // ---------- Files, examples, drafts ----------
     let dirty = false; // the editor holds changes the saved draft does not have
@@ -389,6 +412,7 @@ require(["vs/editor/editor.main"], () => {
         $("stdin").value = stdin || "";
         $("output").replaceChildren(el("p", "hint", "Press Run to see the output here."));
         setStatus("");
+        debug.clear();
         return kept;
     }
 

@@ -56,6 +56,7 @@
 <header>
     <h1>JVMPad <small>Online Java Compiler</small></h1>
     <button id="run" type="button" title="Ctrl+Enter">Run</button>
+    <button id="debug-run" type="button" title="Go through the program line by line. Click left of a line number for a breakpoint.">Debug</button>
     <select id="examples" aria-label="Load an example">
         <option selected disabled>Examples</option>
         <option id="restore" value="previous" hidden>My previous code</option>
@@ -74,6 +75,29 @@
     <div class="side">
         <label for="stdin">Input</label>
         <textarea id="stdin" spellcheck="false" placeholder="Text for System.in, if your program reads any"></textarea>
+        <section id="debug" aria-label="Debugger" hidden>
+            <div class="debug-bar">
+                <button type="button" data-move="continue" title="To the next breakpoint (F5)">Continue</button>
+                <button type="button" data-move="over" title="To the next line of this function (F10)">Step over</button>
+                <button type="button" data-move="into" title="To the next line that runs (F11)">Step into</button>
+                <button type="button" data-move="out" title="Back to the caller (Shift+F11)">Step out</button>
+                <button type="button" data-move="back" title="One step back (Shift+F10)">Step back</button>
+                <button type="button" data-move="first" title="To the first step">Restart</button>
+                <button id="debug-stop" type="button" title="Close the debugger (Shift+F5)">Stop</button>
+            </div>
+            <div class="debug-time">
+                <input id="debug-step" type="range" min="0" value="0" aria-label="Step">
+                <span id="debug-count"></span>
+            </div>
+            <p id="debug-note" role="status"></p>
+            <div class="debug-state">
+                <h2>Variables</h2>
+                <div id="debug-vars"></div>
+                <h2>Call stack</h2>
+                <div id="debug-stack"></div>
+            </div>
+            <p id="debug-end" class="hint"></p>
+        </section>
         <div class="output-head">Output <span id="status" role="status"></span></div>
         <div id="output" tabindex="0" role="region" aria-label="Program output"></div>
     </div>
@@ -88,7 +112,7 @@
         <button id="smaller" type="button" aria-label="Smaller text">&minus;</button>
         <button id="larger" type="button" aria-label="Larger text">+</button>
     </span>
-    <span class="keys">Ctrl+Enter run &middot; F8 next problem &middot; F1 all commands</span>
+    <span class="keys">Ctrl+Enter run &middot; F9 breakpoint &middot; F8 next problem &middot; F1 all commands</span>
     <span class="spacer"></span>
     <span>Write, compile and run Java 21 free, no sign-up. Need it in your own app? Use the <a href="/docs">free Java compiler API</a>.</span>
     <a href="https://github.com/sajitkhadka/java-compiler-sandbox" rel="noopener">GitHub</a>
@@ -98,6 +122,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs/loader.min.js"></script>
 <script src="/examples.js?v=dev"></script>
+<script src="/debug.js?v=dev"></script>
 <script src="/app.js?v=dev"></script>
 </body>
 </html>

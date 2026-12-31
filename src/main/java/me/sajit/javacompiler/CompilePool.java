@@ -46,6 +46,11 @@ final class CompilePool implements AutoCloseable {
         }
     }
 
+    /** Where the classes of the worker package are, for others that run them: every sandbox user may read it. */
+    Path classDir() {
+        return classDir;
+    }
+
     /** @throws TimeoutException if every worker stays busy; hostile or oversized code gives a failed result instead */
     Result submit(int op, String className, String code) throws InterruptedException, TimeoutException {
         Worker worker = idle.poll(WAIT_SECONDS, TimeUnit.SECONDS);

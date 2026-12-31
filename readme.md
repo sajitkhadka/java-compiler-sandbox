@@ -77,6 +77,11 @@ Malformed requests use real HTTP codes with the same body shape:
 | 429  | rate limit exceeded (see below)                               |
 | 503  | the server is already running its maximum parallel programs; retry after the `Retry-After` seconds |
 
+### Debugging
+
+`POST /api/debug` with `{"code": "...", "stdin": "...", "breakpoints": [12]}` runs the program once and adds a recording of
+every line it ran, with the call stack and the variables: [`docs/debug-trace.md`](docs/debug-trace.md). It counts as a run.
+
 ### Checking without running
 
 `POST /api/check` with `{"code": "..."}` compiles only and returns every error and warning. It has its own limit of
