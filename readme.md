@@ -84,8 +84,8 @@ Malformed requests use real HTTP codes with the same body shape:
 every line it ran, with the call stack and the variables: [`docs/debug-trace.md`](docs/debug-trace.md). It counts as a run.
 
 The server records up to 2,000 steps, 2 MB or 6 seconds; the program then finishes without a recording. With breakpoints the
-recording starts at the first one reached, so set one to look at something late in a long run. On the page, click left of a
-line number (or press F9) for a breakpoint; F5, F10 and F11 work as in VS Code, and Shift+F10 steps back.
+recording starts at the first one reached, so set one to look at something late in a long run. On the page, click a line
+number, or anywhere else left of the code (or press F9), for a breakpoint. After the last one, Continue ends the program. F5, F10 and F11 work as in VS Code, and Shift+F10 steps back.
 
 ### Checking without running
 

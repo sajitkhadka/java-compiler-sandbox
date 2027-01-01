@@ -23,11 +23,28 @@ window.initDebugger = ({ monaco, editor, language, request, onOutput, onEnd, toa
         const now = lines();
         setBreakpoints(now.includes(line) ? now.filter(l => l !== line) : [...now, line]);
     }
-    editor.updateOptions({ glyphMargin: true });
-    editor.onMouseDown(e => {
+    /** The line whose margin the mouse is on: anywhere left of the code, except on the arrows that fold it. */
+    function marginLine({ type, position, detail, element }) {
         const T = monaco.editor.MouseTargetType;
-        if (e.event.leftButton && e.target.type === T.GUTTER_GLYPH_MARGIN) toggle(e.target.position.lineNumber);
+        const margin = [T.GUTTER_GLYPH_MARGIN, T.GUTTER_LINE_NUMBERS, T.GUTTER_LINE_DECORATIONS].includes(type);
+        return margin && !detail?.isAfterLines && !/folding/.test(element?.className) ? position.lineNumber : 0;
+    }
+    const hint = editor.createDecorationsCollection();
+    editor.updateOptions({ glyphMargin: true, selectOnLineNumbers: false });
+    editor.onMouseDown(e => {
+        const line = e.event.leftButton && marginLine(e.target);
+        if (!line) return;
+        hint.clear();
+        toggle(line);
     });
+    editor.onMouseMove(e => {
+        const line = marginLine(e.target);
+        if (!line || lines().includes(line)) hint.clear();
+        else if (hint.getRange(0)?.startLineNumber !== line) {
+            hint.set([{ range: new monaco.Range(line, 1, line, 1), options: { glyphMarginClassName: "breakpoint-hint" } }]);
+        }
+    });
+    editor.onMouseLeave(() => hint.clear());
     editor.addAction({
         id: "toggle-breakpoint", label: "Toggle Breakpoint", keybindings: [monaco.KeyCode.F9],
         contextMenuGroupId: "navigation", run: () => toggle(editor.getPosition().lineNumber)
@@ -71,20 +88,27 @@ window.initDebugger = ({ monaco, editor, language, request, onOutput, onEnd, toa
         const code = [...trace.code].sort((a, b) => a - b);
         return new Set(lines().map(b => code.find(l => l >= b)));
     }
-    /** The nearest step in a direction that is good, else the last one that way. */
-    function seek(direction, good) {
-        let i = at + direction;
-        while (i > 0 && i < trace.steps.length - 1 && !good(trace.steps[i], i)) i += direction;
-        go(i);
+    /** To the next step that is good. Without one the program has ended, unless only the recording did: then to its last step. */
+    function seek(good) {
+        const i = trace.steps.findIndex((s, i) => i > at && good(s, i));
+        if (i > 0) go(i);
+        else if (trace.stop) go(trace.steps.length - 1);
+        else finish();
+    }
+    let finishedAt = -Infinity;
+    function finish() {
+        finishedAt = performance.now();
+        stop();
+        editor.focus();
     }
     const sameThread = s => s.thread === trace.steps[at].thread;
     const moves = {
         first: () => go(0),
         back: () => go(at - 1),
-        into: () => go(at + 1),
-        over: () => { const from = trace.steps[at]; seek(1, s => sameThread(s) && s.depth <= from.depth || stops().has(s.line)); },
-        out: () => { const from = trace.steps[at]; seek(1, s => sameThread(s) && s.depth < from.depth || stops().has(s.line)); },
-        continue: () => { const wanted = stops(); seek(1, (s, i) => wanted.has(s.line) && !s.note && (s.line !== trace.steps[i - 1].line || s.depth !== trace.steps[i - 1].depth)); }
+        into: () => seek(() => true),
+        over: () => { const from = trace.steps[at]; seek(s => sameThread(s) && s.depth <= from.depth || stops().has(s.line)); },
+        out: () => { const from = trace.steps[at]; seek(s => sameThread(s) && s.depth < from.depth || stops().has(s.line)); },
+        continue: () => { const wanted = stops(); seek((s, i) => wanted.has(s.line) && !s.note && (s.line !== trace.steps[i - 1].line || s.depth !== trace.steps[i - 1].depth)); }
     };
 
     function go(i) {
@@ -131,7 +155,7 @@ window.initDebugger = ({ monaco, editor, language, request, onOutput, onEnd, toa
         $("debug-step").value = at;
         $("debug-count").textContent = "Step " + (at + 1) + " of " + trace.steps.length;
         for (const button of document.querySelectorAll("#debug [data-move]")) {
-            button.disabled = ["first", "back"].includes(button.dataset.move) ? at === 0 : last;
+            button.disabled = ["first", "back"].includes(button.dataset.move) ? at === 0 : last && trace.stop !== "";
         }
         const notes = ["Line " + step.line + (step.note ? " " + step.note : "")];
         if (step.thread) notes.push("in " + step.thread);
@@ -200,6 +224,8 @@ window.initDebugger = ({ monaco, editor, language, request, onOutput, onEnd, toa
 
     // The keys of VS Code, while there is a recording. Shift goes back.
     addEventListener("keydown", e => {
+        // One F5 too many, just after the program ended, must not reload the page.
+        if (!trace && e.key === "F5" && !e.ctrlKey && !e.shiftKey && (e.repeat || performance.now() - finishedAt < 1500)) e.preventDefault();
         if (!trace || e.ctrlKey || e.metaKey || e.altKey) return;
         const move = { F5: e.shiftKey ? "stop" : "continue", F10: e.shiftKey ? "back" : "over", F11: e.shiftKey ? "out" : "into" }[e.key];
         if (!move) return;

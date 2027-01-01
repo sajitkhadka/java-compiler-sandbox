@@ -35,6 +35,9 @@ button, select {
 }
 button:hover, select:hover { border-color: var(--accent); }
 button:disabled { opacity: .6; cursor: default; }
+.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.icon .solid { fill: currentColor; }
+#run, #debug-run { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 #run { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; min-width: 92px; }
 footer button { min-height: 24px; padding: 1px 8px; }
 #vim-status { font-family: var(--mono); }
@@ -81,15 +84,18 @@ main { flex: 1; display: flex; min-height: 0; }
 
 /* ---------- Debugger ---------- */
 .breakpoint::before, .debug-arrow::after { content: ""; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
-.breakpoint { cursor: pointer; }
-.breakpoint::before { width: 11px; height: 11px; border-radius: 50%; background: var(--error); }
+.breakpoint-hint::before { content: ""; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); opacity: .4; }
+#editor .margin, #editor .margin .line-numbers { cursor: pointer; }
+.breakpoint::before, .breakpoint-hint::before { width: 11px; height: 11px; border-radius: 50%; background: var(--error); }
 .debug-arrow::after { border: 5px solid transparent; border-left: 8px solid var(--text); border-right: 0; }
 .debug-line { background: color-mix(in srgb, var(--yellow) 28%, transparent); }
 .debug-caller { background: color-mix(in srgb, var(--green) 22%, transparent); }
 .debugging .side > label, .debugging #stdin { display: none; }
 #debug { flex: 0 1 auto; max-height: 72%; display: flex; flex-direction: column; border-bottom: 1px solid var(--line); }
 .debug-bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; background: var(--panel); }
-.debug-bar button { padding: 3px 9px; min-height: 28px; }
+.debug-bar button { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 32px; padding: 0; color: var(--accent); }
+.debug-bar button .icon { width: 18px; height: 18px; }
+#debug-stop { color: var(--error); }
 .debug-time { display: flex; align-items: center; gap: 10px; padding: 8px 12px 0; font-size: 12px; color: var(--muted); }
 .debug-time input { flex: 1; min-width: 0; accent-color: var(--accent); }
 #debug-note { margin: 0; padding: 4px 12px 6px; overflow-wrap: anywhere; max-height: 4.5em; overflow: auto; }
