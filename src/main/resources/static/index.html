@@ -56,8 +56,8 @@
 <body>
 <header>
     <h1>JVMPad <small>Online Java Compiler &amp; Debugger</small></h1>
-    <button id="run" type="button" title="Ctrl+Enter">Run</button>
-    <button id="debug-run" type="button" title="Go through the program line by line. Click left of a line number for a breakpoint.">Debug</button>
+    <button id="run" type="button" title="Ctrl+Enter"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path class="solid" d="M4 2.5v11l9-5.5z"/></svg>Run</button>
+    <button id="debug-run" type="button" title="Go through the program line by line. Click a line number for a breakpoint."><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.8 5a2.2 2.2 0 0 1 4.4 0M8 7.5v6M4.5 7.3 2 5.8M4.5 9.5H1.5M4.9 11.6l-2.4 1.9M11.5 7.3 14 5.8M11.5 9.5h3M11.1 11.6l2.4 1.9"/><rect x="4.5" y="5" width="7" height="8.5" rx="3.5"/></svg>Debug</button>
     <select id="examples" aria-label="Load an example">
         <option selected disabled>Examples</option>
         <option id="restore" value="previous" hidden>My previous code</option>
@@ -78,13 +78,13 @@
         <textarea id="stdin" spellcheck="false" placeholder="Text for System.in, if your program reads any"></textarea>
         <section id="debug" aria-label="Debugger" hidden>
             <div class="debug-bar">
-                <button type="button" data-move="continue" title="To the next breakpoint (F5)">Continue</button>
-                <button type="button" data-move="over" title="To the next line of this function (F10)">Step over</button>
-                <button type="button" data-move="into" title="To the next line that runs (F11)">Step into</button>
-                <button type="button" data-move="out" title="Back to the caller (Shift+F11)">Step out</button>
-                <button type="button" data-move="back" title="One step back (Shift+F10)">Step back</button>
-                <button type="button" data-move="first" title="To the first step">Restart</button>
-                <button id="debug-stop" type="button" title="Close the debugger (Shift+F5)">Stop</button>
+                <button type="button" data-move="continue" aria-label="Continue" title="Continue: to the next breakpoint, or the end (F5)"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5v11"/><path class="solid" d="M6 2.5v11l8-5.5z"/></svg></button>
+                <button type="button" data-move="over" aria-label="Step over" title="Step over: to the next line of this function (F10)"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.5a5.5 5.5 0 0 1 10.7-1.7M13.5 2.8v4h-4"/><circle class="solid" cx="8" cy="12.3" r="1.5"/></svg></button>
+                <button type="button" data-move="into" aria-label="Step into" title="Step into: to the next line that runs (F11)"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v7.3M4.8 5.8 8 9l3.2-3.2"/><circle class="solid" cx="8" cy="12.8" r="1.5"/></svg></button>
+                <button type="button" data-move="out" aria-label="Step out" title="Step out: back to the caller (Shift+F11)"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 9V1.7M4.8 4.7 8 1.5l3.2 3.2"/><circle class="solid" cx="8" cy="12.8" r="1.5"/></svg></button>
+                <button type="button" data-move="back" aria-label="Step back" title="Step back: one step back (Shift+F10)"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8.5A5.5 5.5 0 0 0 2.8 6.8M2.5 2.8v4h4"/><circle class="solid" cx="8" cy="12.3" r="1.5"/></svg></button>
+                <button type="button" data-move="first" aria-label="Restart" title="Restart: to the first step"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.5a4.9 4.9 0 1 0 1.6-3.9M4.5 1.5v3.3h3.3"/></svg></button>
+                <button id="debug-stop" type="button" aria-label="Stop" title="Stop: close the debugger (Shift+F5)"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect class="solid" x="3.5" y="3.5" width="9" height="9" rx="1"/></svg></button>
             </div>
             <div class="debug-time">
                 <input id="debug-step" type="range" min="0" value="0" aria-label="Step">
